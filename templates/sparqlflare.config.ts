@@ -27,10 +27,9 @@ SELECT ?entity ?type ?label WHERE {
       },
     ],
   },
-  // The look of the pages: extra styles, optionally your own page layout
-  // (start from node_modules/@vemonet/sparqlflare/templates/layout.html), and
-  // a directory of static files served at the root of the site.
-  // ui: { css: "./style.css", layout: "./layout.html", public: "./public" },
+  // The look of the pages: extra styles, and optionally your own page layout
+  // (start from node_modules/@vemonet/sparqlflare/templates/layout.html).
+  // ui: { css: "./style.css", layout: "./layout.html" },
   search: {
     // Predicates whose values are indexed, besides the name of each entity.
     // Default: rdfs:label and rdfs:comment.

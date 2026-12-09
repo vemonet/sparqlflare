@@ -100,12 +100,6 @@ export interface UiConfig {
    * filled in for each page.
    */
   layout?: string;
-  /**
-   * Path to a directory of static files, copied to the root of the site:
-   * `public/logo.svg` is served at `/logo.svg` and `public/report.html` at
-   * `/report`. A file wins over a page of the site at the same path.
-   */
-  public?: string;
 }
 
 /** The config with every default filled in. */
@@ -211,7 +205,6 @@ export function resolveConfig(config: SparqlflareConfig, root: string): Resolved
     ui: {
       ...(config.ui?.css && { css: resolve(root, config.ui.css) }),
       ...(config.ui?.layout && { layout: resolve(root, config.ui.layout) }),
-      ...(config.ui?.public && { public: resolve(root, config.ui.public) }),
     },
     worker: config.worker ?? {},
     root,

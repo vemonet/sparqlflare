@@ -81,7 +81,6 @@ export default defineConfig({
 | `search.predicates` | `rdfs:label`, `rdfs:comment` | IRIs of the predicates whose literal values are indexed. The name of an entity is always indexed. |
 | `ui.css` | none | Path to a CSS file added to every page after the default styles. |
 | `ui.layout` | built-in | Path to an HTML file that replaces the page layout. |
-| `ui.public` | none | Path to a directory of static files, copied to the root of the site. |
 | `worker` | `{}` | Extra Worker configuration, merged over the `worker` of the generated [`cloudflare.config.ts`](https://developers.cloudflare.com/cf/projects/cloudflare-config/). Plain JSON values only. |
 
 Every IRI of the namespace that a triple mentions, as subject, predicate or object, resolves: its description is
@@ -151,17 +150,13 @@ The variables are `--bg`, `--fg`, `--muted`, `--border`, `--accent`, `--code-bg`
 
 Both files are read at build time and stored with the site data: there is no extra request.
 
-`ui.public` is a directory of static files copied to the root of the site, for images, a favicon or whole pages:
-`public/logo.svg` is served at `/logo.svg` and `public/report.html` at `/report`. A file wins over a page of the
-site at the same path.
-
 ```ts
 export default defineConfig({
   name: "my-graph",
   namespace: "https://w3id.org/my-graph/",
   baseUrl: "https://my-graph.example.workers.dev",
   graph: "./graph.ttl",
-  ui: { css: "./style.css", layout: "./layout.html", public: "./public" },
+  ui: { css: "./style.css", layout: "./layout.html" },
 });
 ```
 
@@ -193,7 +188,6 @@ export default defineConfig({
 | `/search?q=<text>` | JSON `{ mode, hits: [{ iri, kind, label, description, score }] }`. |
 | `/_sparqlflare/graph.ttl` `.rdf` `.jsonld` `.nt` | The whole graph in each format, sent gzip-encoded to clients that accept it. |
 | `/_sparqlflare/graph.ttl.gz` `.rdf.gz` `.jsonld.gz` `.nt.gz`, `graph.rete` | The files of the build, as static assets. |
-| `/<file>` | The static files of `ui.public`, an HTML file without its extension. |
 
 `/entity` stands for the `entityPath` of the config.
 
@@ -285,13 +279,6 @@ a [WebVOWL](https://service.tib.eu/webvowl/) view of the ontology on the home pa
 
 ```bash
 npm run dev
-```
-
-Evaluate the ontology of the example with [OOPS!](https://oops.linkeddata.es), after a change to it. This sends
-`core.owl` to the OOPS! web service and writes the report to `example/public/oops.html`, served at `/oops`:
-
-```bash
-npm run example:oops
 ```
 
 ```bash

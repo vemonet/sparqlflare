@@ -25,7 +25,6 @@
     "src",
     "test",
     "example/sparqlflare.config.ts",
-    "example/oops.ts",
     "tsdown.config.ts"
   ]
 }

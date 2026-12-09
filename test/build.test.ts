@@ -98,8 +98,6 @@ suite("config", () => {
     const custom = readGraph({ ...config, ui: { css: resolve(config.root, "style.css"), layout: resolve(config.root, "layout.html") } });
     expect(custom.site.css).toContain("--accent");
     expect(custom.site.layout).toContain("<footer");
-    // Paths of the config start from its directory
-    expect(resolveConfig({ ...config, ui: { public: "./public" } }, config.root).ui.public).toBe(resolve(config.root, "public"));
   });
 
   it("writes the .htaccess redirect to the site", () => {
