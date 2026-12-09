@@ -4,6 +4,7 @@
 //   /sparql                 SPARQL endpoint, and its editor for browsers
 //   /search?q=...           search over the entities
 //   /                       the graph: home page, or the whole graph in RDF
+//   /_sparqlflare/graph.ttl the whole graph in one format (.rdf, .jsonld, .nt)
 //   /entity/<local name>    the entity <namespace><local name>: page, or its
 //                           triples in RDF. The path is the entityPath of
 //                           the config; when the site hosts the namespace,
@@ -12,10 +13,12 @@
 //                           says about it
 //
 // Appending .ttl, .rdf, .jsonld, .nt or .html to a path forces the format.
-// The files under /_sparqlflare/ are static assets, served without this Worker.
+// The files under /_sparqlflare/ are static assets, served without this
+// Worker. The whole graph is stored there gzipped (graph.ttl.gz): the Worker
+// answers for the plain names, and lets the client decompress.
 
-import { RDF_FORMATS } from "../shared";
-import { negotiate } from "./conneg";
+import { DATA_DIR, RDF_FORMATS } from "../shared";
+import { acceptsGzip, negotiate } from "./conneg";
 import { describe } from "./describe";
 import { CORS_HEADERS, fetchData, getSite, message, text, type Env } from "./env";
 import { getGraph } from "./graph";
@@ -29,6 +32,8 @@ const HTML = "text/html";
 // What a resource can be served as; HTML first, so it wins a bare */*.
 const OFFERED = [HTML, ...RDF_FORMATS.map((format) => format.mediaType)] as const;
 const EXTENSION = new RegExp(`\\.(html|${RDF_FORMATS.map((format) => format.extension).join("|")})$`);
+// Address of the whole graph in one format, as the Download links give it.
+const DUMP = new RegExp(`^/${DATA_DIR}/graph\\.(${RDF_FORMATS.map((format) => format.extension).join("|")})$`);
 
 // What can be looked up as an IRI: a scheme, and no character that ends an
 // IRI in N-Triples.
@@ -70,7 +75,32 @@ async function route(request: Request, env: Env): Promise<Response> {
   if (config.search.enabled && path === "/search") {
     return handleSearch(url, env);
   }
+  const dump = RDF_FORMATS.find((format) => format.extension === path.match(DUMP)?.[1]);
+  if (dump) return serveDump(request, env, dump);
   return resolve(request, url, env);
+}
+
+// Serves the whole graph in one RDF format, from the gzipped file of the
+// build. A client that takes gzip gets the file as it is stored and
+// decompresses it itself; for the others it is decompressed here, which
+// costs CPU time on a large graph.
+async function serveDump(request: Request, env: Env, format: (typeof RDF_FORMATS)[number]): Promise<Response> {
+  const file = await fetchData(env, `graph.${format.extension}.gz`);
+  const headers = {
+    ...CORS_HEADERS,
+    "Content-Type": `${format.mediaType}; charset=utf-8`,
+    "Cache-Control": "public, max-age=600",
+    Vary: "Accept, Accept-Encoding",
+  };
+  // Cloudflare rewrites Accept-Encoding on the way in, and keeps what the
+  // client sent in request.cf.
+  const cf = (request as Request & { cf?: { clientAcceptEncoding?: string } }).cf;
+  if (acceptsGzip(cf?.clientAcceptEncoding ?? request.headers.get("Accept-Encoding"))) {
+    // encodeBody: the body is already encoded, not to be compressed again.
+    const init = { headers: { ...headers, "Content-Encoding": "gzip" }, encodeBody: "manual" };
+    return new Response(file.body, init as ResponseInit);
+  }
+  return new Response(file.body?.pipeThrough(new DecompressionStream("gzip")), { headers });
 }
 
 // Serves the graph or one of its entities, as a page or as RDF.
@@ -98,8 +128,7 @@ async function resolve(request: Request, url: URL, env: Env): Promise<Response> 
   const given = isHome(config.entityPath) ? url.searchParams.get("iri") : null;
   if (given === null && (isHome(config.basePath) || isHome(config.entityPath))) {
     if (format === HTML) return new Response(homePage(context), { headers });
-    const file = RDF_FORMATS.find((rdf) => rdf.mediaType === format)!;
-    return new Response((await fetchData(env, `graph.${file.extension}`)).body, { headers });
+    return serveDump(request, env, RDF_FORMATS.find((rdf) => rdf.mediaType === format)!);
   }
 
   // Any IRI of the namespace, listed as an entity or not: every triple that

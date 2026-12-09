@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { acceptsHtml, negotiate } from "../src/worker/conneg";
+import { acceptsGzip, acceptsHtml, negotiate } from "../src/worker/conneg";
 
 const OFFERED = ["text/html", "text/turtle", "application/rdf+xml"] as const;
 
@@ -30,5 +30,18 @@ describe("acceptsHtml", () => {
     expect(acceptsHtml("*/*")).toBe(false);
     expect(acceptsHtml(null)).toBe(false);
     expect(acceptsHtml("text/html;q=0, */*")).toBe(false);
+  });
+});
+
+describe("acceptsGzip", () => {
+  it("is true only when the client takes gzip", () => {
+    // What browsers and curl --compressed send.
+    expect(acceptsGzip("gzip, deflate, br, zstd")).toBe(true);
+    expect(acceptsGzip("deflate, gzip;q=0.5")).toBe(true);
+    expect(acceptsGzip("*")).toBe(true);
+    // curl sends no header.
+    expect(acceptsGzip(null)).toBe(false);
+    expect(acceptsGzip("identity")).toBe(false);
+    expect(acceptsGzip("br, gzip;q=0")).toBe(false);
   });
 });

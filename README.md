@@ -191,7 +191,8 @@ export default defineConfig({
 | `/entity?iri=<IRI>` | An IRI outside the namespace, URL-encoded: what the graph says about it. `/entity.ttl?iri=` and the other extensions fix the format. |
 | `/sparql` | SPARQL 1.1 Protocol endpoint (GET and POST, queries only). Editor page for browsers. |
 | `/search?q=<text>` | JSON `{ mode, hits: [{ iri, kind, label, description, score }] }`. |
-| `/_sparqlflare/graph.ttl` `.rdf` `.jsonld` `.nt` `.rete` | The whole graph in each format, as static assets. |
+| `/_sparqlflare/graph.ttl` `.rdf` `.jsonld` `.nt` | The whole graph in each format, sent gzip-encoded to clients that accept it. |
+| `/_sparqlflare/graph.ttl.gz` `.rdf.gz` `.jsonld.gz` `.nt.gz`, `graph.rete` | The files of the build, as static assets. |
 | `/<file>` | The static files of `ui.public`, an HTML file without its extension. |
 
 `/entity` stands for the `entityPath` of the config.
@@ -225,7 +226,7 @@ curl "https://my-graph.example.workers.dev/search?q=vehicle+with+a+motor&limit=5
 3. Entities of the namespace are indexed in an Orama full-text index, with their name and the values of the
    predicates of `search.predicates`. With `search.semantic`, each entity is also embedded with Workers AI, and the
    vectors are written to a binary file, 1 byte per dimension.
-4. The graph is serialized to Turtle, RDF/XML, JSON-LD and N-Triples.
+4. The graph is serialized to Turtle, RDF/XML, JSON-LD and N-Triples, each file gzipped.
 5. A `cloudflare.config.ts` is generated for the [Cloudflare CLI](https://developers.cloudflare.com/cf/) (`cf`),
    which `sparqlflare dev` and `sparqlflare deploy` run in `.sparqlflare/`. `cf` hands the bundling and the local server to
    Wrangler, which stays a dependency. All files above become
@@ -247,11 +248,14 @@ Worker on the free plan (1.4 MB and 2.0 MB gzipped), and rete needs no parsing a
   The first search of an isolate parses the search index, about 15 ms per 1,000 entities.
 - Workers AI, with `search.semantic`: 10,000 neurons per day for free. One search embeds one short text.
 - Static assets: 25 MiB per file. The `.rete` file takes about 55 bytes per triple, so it fits up to about 450,000
-  triples. The JSON-LD and N-Triples downloads reach the limit first, near 200,000 triples.
+  triples. The downloads are stored gzipped, about 10 times smaller (9 to 13 bytes per triple for the UniProt
+  ontology of the example), and stay far below the limit. The Worker serves them as stored to clients that accept
+  gzip (browsers, `curl --compressed`, most HTTP libraries), which decompress them on their own. For the others it
+  decompresses them itself, about 0.4 ms of CPU time per MB.
 - Memory: 128 MB per isolate, for the `.rete` file and the search index, both loaded whole. The search index is the
   larger one: about 1.3 kB per entity in `search.json` and 7 kB once loaded, plus 0.4 kB per entity for the vectors.
 
-In practice this suits graphs up to about 10,000 entities and 200,000 triples, not large knowledge graphs. These
+In practice this suits graphs up to about 10,000 entities and 450,000 triples, not large knowledge graphs. These
 figures were measured in Node on synthetic graphs with 10 triples and 30 words of text per entity.
 
 ### Semantic search credentials

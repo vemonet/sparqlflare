@@ -21,8 +21,9 @@ h2 { font-size: 140%; margin: 40px 0 0.83em; padding: 0; border: 0; }
 main p { text-align: justify; }
 .iri, .iri-line .iri { font: inherit; }
 
-/* Full width, with room on the left for the ribbon. */
-.wrap { max-width: none; padding: 0.5rem 1em 0.5rem 70px; }
+/* Centered column that grows with the screen, between 56rem and 80rem, with
+   room on the left for the ribbon. The SPARQL page (main.wide) stays full width. */
+.wrap { max-width: clamp(56rem, 72vw, 80rem); padding: 0.5rem 1em 0.5rem 70px; }
 .ribbon { position: fixed; top: 0; left: 0; width: 25px; height: 325px; background: #005a9c; opacity: 0.78; }
 .ribbon span { display: block; padding: 12px 0; writing-mode: vertical-rl; transform: rotate(180deg);
   color: #ffffff; font: 1.1em/25px Georgia, "Times New Roman", serif; }

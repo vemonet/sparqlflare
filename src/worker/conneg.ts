@@ -30,6 +30,12 @@ export function negotiate<T extends string>(accept: string | null, offered: read
   return best;
 }
 
+// True when the Accept-Encoding header takes gzip. Without a header it does
+// not: curl and some RDF libraries send none and do not decompress.
+export function acceptsGzip(acceptEncoding: string | null): boolean {
+  return /(^|[\s,])(gzip|\*)(?!\s*;\s*q=0(\.0*)?\s*(,|$))/i.test(acceptEncoding ?? "");
+}
+
 // True when the Accept header names HTML, as a browser's page load does. A
 // bare */* (curl, most SPARQL clients) does not count.
 export function acceptsHtml(accept: string | null): boolean {

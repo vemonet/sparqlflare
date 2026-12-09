@@ -7,13 +7,14 @@
 //     assets/<base path>/               the static files of `ui.public`, if any
 //     assets/<base path>/_sparqlflare/
 //       graph.rete                      the triples, for the SPARQL engine
-//       graph.{ttl,rdf,jsonld,nt}       the graph to download
+//       graph.{ttl,rdf,jsonld,nt}.gz    the graph to download, gzipped
 //       site.json                       entities, labels and metadata for the pages
 //       search.json                     the Orama full-text search index
 //       search.vec                      the entity embeddings, for semantic search
 
 import { cpSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { gzipSync } from "node:zlib";
 import { build as buildRete } from "rete-graph";
 import type { ResolvedConfig } from "../config";
 import { DATA_DIR, RDF_FORMATS, VECTORS_FILE, type RuntimeConfig } from "../shared";
@@ -50,8 +51,11 @@ export async function build(config: ResolvedConfig): Promise<string> {
   }
 
   // 2. The graph in every RDF format, for download and content negotiation.
+  //    Gzipped, about 10 times smaller, to fit larger graphs in the size
+  //    limit of a static asset: the Worker serves them with that encoding.
   for (const format of RDF_FORMATS) {
-    writeFileSync(join(dataDir, `graph.${format.extension}`), serializeRdf(triples, format.mediaType, site.prefixes));
+    const dump = gzipSync(serializeRdf(triples, format.mediaType, site.prefixes), { level: 9 });
+    writeFileSync(join(dataDir, `graph.${format.extension}.gz`), dump);
   }
 
   // 3. The rete file queried by the Worker: the graph, plus the prefixes
