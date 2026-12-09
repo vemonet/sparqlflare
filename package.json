@@ -1,0 +1,56 @@
+{
+  "name": "@vemonet/ontopub",
+  "version": "0.1.0",
+  "description": "Publish an OWL ontology as a complete website on the Cloudflare free plan: resolvable IRIs with content negotiation, SPARQL endpoint, and hybrid search.",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "ontopub": "./dist/cli.mjs"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.mts",
+      "default": "./dist/index.mjs"
+    }
+  },
+  "files": [
+    "dist",
+    "templates"
+  ],
+  "engines": {
+    "node": ">=22.23"
+  },
+  "scripts": {
+    "build": "tsdown",
+    "dev": "npm run build && node dist/cli.mjs dev --cwd example",
+    "example:build": "npm run build && node dist/cli.mjs build --cwd example",
+    "test": "vitest run",
+    "lint": "oxlint",
+    "typecheck": "tsc --noEmit",
+    "prepublishOnly": "npm run build"
+  },
+  "keywords": [
+    "ontology",
+    "owl",
+    "rdf",
+    "sparql",
+    "cloudflare",
+    "linked-data"
+  ],
+  "dependencies": {
+    "@orama/orama": "^3.1.18",
+    "@orama/stopwords": "^3.1.18",
+    "cf": "^1.0.0-rc.9",
+    "jiti": "^2.7.0",
+    "oxigraph": "^0.5.13",
+    "rete-graph": "^0.7.11",
+    "wrangler": "^4.171.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "oxlint": "^1.97.0",
+    "tsdown": "^0.23.9",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}

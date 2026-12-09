@@ -1,0 +1,71 @@
+/* Look of the original UniProt ontology documentation
+   (https://purl.uniprot.org/html/index-en.html, a Widoco page in the W3C
+   specification style): white page, blue headings, underlined links, navy
+   boxes around terms and the status ribbon on the left. Light only, like
+   the original. */
+
+/* html:root outranks the default :root rules, dark mode included. */
+html:root {
+  color-scheme: light;
+  --bg: #ffffff; --fg: #000000; --muted: #555555; --border: #808080; --accent: #0000cc;
+  --code-bg: #f5f9fc; --badge-bg: #f5f9fc; --badge-fg: #005a9c; --kw: #800080;
+  --btn-color: #ffffff; --btn-bg-color: #005a9c;
+  --font: sans-serif;
+}
+body { font: 16px/1.3 var(--font); }
+a { text-decoration: underline; }
+a:visited { color: #660099; }
+h1, h2 { color: #005a9c; font-weight: normal; }
+h1 { font-size: 170%; margin: 0.5em 0 0.67em; }
+h2 { font-size: 140%; margin: 40px 0 0.83em; padding: 0; border: 0; }
+main p { text-align: justify; }
+.iri, .iri-line .iri { font: inherit; }
+
+/* Full width, with room on the left for the ribbon. */
+.wrap { max-width: none; padding: 0.5rem 1em 0.5rem 70px; }
+.ribbon { position: fixed; top: 0; left: 0; width: 25px; height: 325px; background: #005a9c; opacity: 0.78; }
+.ribbon span { display: block; padding: 12px 0; writing-mode: vertical-rl; transform: rotate(180deg);
+  color: #ffffff; font: 1.1em/25px Georgia, "Times New Roman", serif; }
+
+/* Header: no bar, links as the small dotted boxes of the original. */
+header { border: 0; }
+header .wrap { padding-top: 1.5rem; }
+header .home { color: #005a9c; font-weight: normal; text-decoration: none; }
+header nav > a, details.menu summary, .iri-line button { padding: 2px 4px; color: #000000; font-size: 83%; text-decoration: none;
+  background: #f4ffff; border: 1px dotted navy; border-radius: 0; }
+details.menu ul { background: #f4ffff; border: 1px dotted navy; border-radius: 0; }
+
+/* Home page: each term in a navy box, its name as the box heading. */
+ul.terms li { margin: 5px 0; padding: 5px; border: 1px solid navy; }
+ul.terms li:target { background: #f4ffff; }
+ul.terms .name { display: block; margin: 3px 0 0.6em; padding-bottom: 5px; border-bottom: 1px solid navy;
+  color: #005a9c; font-size: 120%; font-weight: normal; text-decoration: none; }
+ul.terms .iri { color: #000000; }
+ul.terms .iri::before, .iri-line .iri::before { content: "IRI: "; font-weight: bold; }
+ul.terms p { margin: 0.6em 0 0.2em; color: #000000; font-size: 100%; }
+ul.terms .badge { margin-right: 0.5em; }
+input[type="search"] { border: 1px solid navy; border-radius: 0; }
+
+/* Kind of a term, datatype or language of a value: a light outlined pill. */
+.badge { padding: 1px 8px; border: 1px solid #c3d6e8; border-radius: 999px; background: #f5f9fc; color: #005a9c;
+  font: 500 0.72rem/1.5 var(--font); letter-spacing: 0.02em; vertical-align: middle; }
+h1 .badge { margin-left: 0.5em; vertical-align: 0.4em; }
+
+/* Term page: properties in a white card with a blue edge, the property on
+   the left, its values on the right, thin lines between rows. */
+table { margin-top: 8px; border: 1px solid #d3dee9; border-left: 3px solid #005a9c; border-collapse: separate; border-spacing: 0; }
+th, td { padding: 7px 14px; border-bottom: 1px solid #e6edf3; }
+tr:last-child th, tr:last-child td { border-bottom: 0; }
+th { width: 15rem; font-size: 0.94em; font-weight: 600; }
+th a, th a:visited { color: #005a9c; text-decoration: none; }
+th a:hover { text-decoration: underline; }
+ul.bnode { border-left: 1px solid #c3d6e8; font-size: 100%; }
+
+footer { margin-top: 2em; border-top: 1px solid gray; font-size: 83%; }
+@media (max-width: 40rem) {
+  .wrap { padding-left: 40px; }
+  table { border-bottom: 1px solid #d3dee9; }
+  tr { padding: 6px 14px; border-bottom: 1px solid #e6edf3; }
+  tr:last-child { border-bottom: 0; }
+  th, td { width: auto; padding: 0; border: 0; }
+}

@@ -1,0 +1,125 @@
+@prefix : <https://w3id.org/ontopub-example/> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+
+<https://w3id.org/ontopub-example> a owl:Ontology ;
+    dcterms:title "Bike Ontology"@en ;
+    dcterms:description "A small example ontology about bicycles, their parts and their riders, used to demonstrate ontopub."@en ;
+    dcterms:license <https://creativecommons.org/publicdomain/zero/1.0/> ;
+    owl:versionInfo "1.0.0" .
+
+# Classes
+
+:Vehicle a owl:Class ;
+    rdfs:label "Vehicle"@en ;
+    rdfs:comment "A machine used to transport people or goods."@en .
+
+:Bicycle a owl:Class ;
+    rdfs:label "Bicycle"@en, "Velo"@fr ;
+    rdfs:comment "A human-powered vehicle with two wheels, steered with handlebars."@en ;
+    skos:altLabel "Bike"@en, "Cycle"@en ;
+    rdfs:subClassOf :Vehicle ,
+        [ a owl:Restriction ; owl:onProperty :hasPart ; owl:someValuesFrom :Frame ] ,
+        [ a owl:Restriction ; owl:onProperty :hasPart ; owl:someValuesFrom :Wheel ] .
+
+:ElectricBicycle a owl:Class ;
+    rdfs:label "Electric bicycle"@en ;
+    rdfs:comment "A bicycle with an electric motor that assists pedalling."@en ;
+    skos:altLabel "E-bike"@en, "Pedelec"@en ;
+    rdfs:subClassOf :Bicycle ,
+        [ a owl:Restriction ; owl:onProperty :hasPart ; owl:someValuesFrom :Battery ] .
+
+:CargoBicycle a owl:Class ;
+    rdfs:label "Cargo bicycle"@en ;
+    rdfs:comment "A bicycle built to carry heavy loads or passengers."@en ;
+    rdfs:subClassOf :Bicycle .
+
+:Component a owl:Class ;
+    rdfs:label "Component"@en ;
+    rdfs:comment "A part a vehicle is assembled from."@en .
+
+:Frame a owl:Class ;
+    rdfs:label "Frame"@en ;
+    rdfs:comment "The main structure of a bicycle, which every other component attaches to."@en ;
+    rdfs:subClassOf :Component .
+
+:Wheel a owl:Class ;
+    rdfs:label "Wheel"@en ;
+    rdfs:comment "A rim with a tyre, held to a hub by spokes."@en ;
+    rdfs:subClassOf :Component .
+
+:Battery a owl:Class ;
+    rdfs:label "Battery"@en ;
+    rdfs:comment "A rechargeable store of electricity powering the motor of an electric vehicle."@en ;
+    rdfs:subClassOf :Component .
+
+:Rider a owl:Class ;
+    rdfs:label "Rider"@en ;
+    rdfs:comment "A person who rides a vehicle."@en ;
+    skos:altLabel "Cyclist"@en .
+
+:Material a owl:Class ;
+    rdfs:label "Material"@en ;
+    rdfs:comment "The substance a component is made of."@en .
+
+# Properties
+
+:hasPart a owl:ObjectProperty ;
+    rdfs:label "has part"@en ;
+    rdfs:comment "Relates a vehicle to one of the components it is assembled from."@en ;
+    rdfs:domain :Vehicle ;
+    rdfs:range :Component ;
+    owl:inverseOf :partOf .
+
+:partOf a owl:ObjectProperty ;
+    rdfs:label "part of"@en ;
+    rdfs:comment "Relates a component to the vehicle it belongs to."@en ;
+    rdfs:domain :Component ;
+    rdfs:range :Vehicle .
+
+:riddenBy a owl:ObjectProperty ;
+    rdfs:label "ridden by"@en ;
+    rdfs:comment "Relates a vehicle to a person who rides it."@en ;
+    rdfs:domain :Vehicle ;
+    rdfs:range :Rider .
+
+:madeOf a owl:ObjectProperty ;
+    rdfs:label "made of"@en ;
+    rdfs:comment "Relates a component to the material it is made of."@en ;
+    rdfs:domain :Component ;
+    rdfs:range :Material .
+
+:weight a owl:DatatypeProperty ;
+    rdfs:label "weight"@en ;
+    rdfs:comment "Weight in kilograms."@en ;
+    rdfs:range xsd:decimal .
+
+:wheelDiameter a owl:DatatypeProperty ;
+    rdfs:label "wheel diameter"@en ;
+    rdfs:comment "Diameter of a wheel, in inches."@en ;
+    rdfs:domain :Wheel ;
+    rdfs:range xsd:decimal .
+
+:batteryCapacity a owl:DatatypeProperty ;
+    rdfs:label "battery capacity"@en ;
+    rdfs:comment "Energy a battery stores when full, in watt-hours."@en ;
+    rdfs:domain :Battery ;
+    rdfs:range xsd:integer .
+
+# Individuals
+
+:Steel a owl:NamedIndividual, :Material ;
+    rdfs:label "Steel"@en ;
+    rdfs:comment "An alloy of iron and carbon: heavy, strong and easy to repair."@en .
+
+:Aluminium a owl:NamedIndividual, :Material ;
+    rdfs:label "Aluminium"@en ;
+    rdfs:comment "A light metal, the most common material of bicycle frames."@en .
+
+:CarbonFibre a owl:NamedIndividual, :Material ;
+    rdfs:label "Carbon fibre"@en ;
+    rdfs:comment "A composite of carbon filaments in resin: very light and stiff."@en .

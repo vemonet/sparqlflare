@@ -1,0 +1,286 @@
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { resolve } from "node:path";
+import oxigraph from "oxigraph";
+import { describe, expect, it } from "vitest";
+import type { RuntimeConfig, SiteData } from "../src/shared";
+import { type Description, escapeHtml, homePage, notFoundPage, type PageContext, sparqlPage, termPage } from "../src/worker/html";
+import type { Term, Triple } from "../src/worker/terms";
+
+const NS = "https://w3id.org/ontopub-example/";
+const EVIL = `<script>alert("x")</script>`;
+const PREVIEW_DIR = "/private/tmp/claude-503/s/785887965336/scratchpad/html-preview";
+
+// Parse the example ontology into our Triple shape
+function toTerm(t: oxigraph.Term): Term {
+  if (t.termType === "BlankNode") return { kind: "bnode", value: `_:${t.value}`, datatype: null, lang: null };
+  if (t.termType === "Literal") {
+    const dt = t.datatype.value;
+    const plain = dt === "http://www.w3.org/2001/XMLSchema#string" || dt.endsWith("#langString");
+    return { kind: "literal", value: t.value, datatype: plain ? null : dt, lang: t.language || null };
+  }
+  return { kind: "iri", value: t.value, datatype: null, lang: null };
+}
+
+const store = new oxigraph.Store();
+store.load(readFileSync(resolve(__dirname, "../example/bike.ttl"), "utf8"), { format: "text/turtle" });
+const ALL: Triple[] = store.match().map((q) => [toTerm(q.subject), toTerm(q.predicate), toTerm(q.object)]);
+
+// Build a Description as the worker does: direct triples, reachable bnodes, owners of bnodes
+function describeIri(iri: string, all: Triple[] = ALL): Description {
+  const out = new Set<Triple>(all.filter((t) => [t[0], t[1], t[2]].some((x) => x.kind === "iri" && x.value === iri)));
+  const queue = [...out].flatMap((t) => [t[0], t[2]]).filter((x) => x.kind === "bnode");
+  const seen = new Set<string>();
+  // Down: all triples of reachable blank nodes
+  while (queue.length > 0) {
+    const b = queue.pop() as Term;
+    if (seen.has(b.value)) continue;
+    seen.add(b.value);
+    for (const t of all.filter((t) => t[0].value === b.value)) {
+      out.add(t);
+      if (t[2].kind === "bnode") queue.push(t[2]);
+    }
+  }
+  // Up: from blank nodes mentioning the IRI to their named owner
+  for (const t of [...out].filter((t) => t[0].kind === "bnode")) {
+    let current = t[0].value;
+    for (let i = 0; i < 20; i++) {
+      const parent = all.find((p) => p[2].value === current);
+      if (!parent) break;
+      out.add(parent);
+      if (parent[0].kind !== "bnode") break;
+      current = parent[0].value;
+    }
+  }
+  return { iri, triples: [...out] };
+}
+
+const labels: Record<string, string> = {};
+for (const t of ALL) {
+  if (t[1].value === "http://www.w3.org/2000/01/rdf-schema#label" && t[2].lang === "en") labels[t[0].value] = t[2].value;
+}
+
+function makeSite(): SiteData {
+  const kinds: Record<string, SiteData["terms"][number]["kind"]> = {
+    "http://www.w3.org/2002/07/owl#Class": "Class",
+    "http://www.w3.org/2002/07/owl#ObjectProperty": "ObjectProperty",
+    "http://www.w3.org/2002/07/owl#DatatypeProperty": "DatatypeProperty",
+    "http://www.w3.org/2002/07/owl#NamedIndividual": "Individual",
+  };
+  const terms = ALL.flatMap((t) => {
+    const kind = kinds[t[2].value];
+    if (!t[1].value.endsWith("#type") || !kind || !t[0].value.startsWith(NS)) return [];
+    return [{ iri: t[0].value, kind, label: labels[t[0].value] ?? t[0].value }];
+  });
+  return {
+    title: "Bike Ontology",
+    description: "A small example ontology about bicycles.",
+    ontologyIri: "https://w3id.org/ontopub-example",
+    version: "1.0.0",
+    license: "https://creativecommons.org/publicdomain/zero/1.0/",
+    prefixes: {
+      "": NS,
+      owl: "http://www.w3.org/2002/07/owl#",
+      rdf: "http://www.w3.org/1999/02/22-rdf-syntax-ns#",
+      rdfs: "http://www.w3.org/2000/01/rdf-schema#",
+      xsd: "http://www.w3.org/2001/XMLSchema#",
+      skos: "http://www.w3.org/2004/02/skos/core#",
+      dcterms: "http://purl.org/dc/terms/",
+    },
+    labels: { ...labels },
+    terms,
+    tripleCount: ALL.length,
+    layout: readFileSync(resolve(__dirname, "../templates/layout.html"), "utf8"),
+  };
+}
+
+function makeConfig(overrides: Partial<RuntimeConfig> = {}): RuntimeConfig {
+  return {
+    namespace: NS,
+    basePath: "",
+    baseUrl: "http://localhost:8787",
+    lang: "en",
+    sparql: { enabled: true, editor: true },
+    search: { enabled: true, limit: 10 },
+    ...overrides,
+  };
+}
+
+const ctx = (overrides: Partial<RuntimeConfig> = {}, site = makeSite()): PageContext => ({
+  site,
+  config: makeConfig(overrides),
+  origin: "http://localhost:8787",
+});
+
+const hrefs = (html: string) => [...html.matchAll(/href="([^"]*)"/g)].map((m) => m[1] ?? "");
+
+const expectDocument = (html: string) => {
+  expect(html.startsWith("<!DOCTYPE html>")).toBe(true);
+  expect(html).toContain('<meta name="viewport"');
+  expect(html).toContain("<title>");
+  expect(html.trimEnd().endsWith("</html>")).toBe(true);
+  // ASCII only, except the middle dot
+  expect(new RegExp("[^\\t\\n\\r -~\\u00b7]").test(html)).toBe(false);
+};
+
+describe("html pages", () => {
+  it("renders complete documents and writes previews", () => {
+    const pages = {
+      home: homePage(ctx()),
+      Bicycle: termPage(ctx(), describeIri(`${NS}Bicycle`)),
+      Frame: termPage(ctx(), describeIri(`${NS}Frame`)),
+    };
+    mkdirSync(PREVIEW_DIR, { recursive: true });
+    for (const [name, html] of Object.entries(pages)) {
+      expectDocument(html);
+      writeFileSync(`${PREVIEW_DIR}/${name}.html`, html);
+    }
+    expectDocument(sparqlPage(ctx()));
+    expectDocument(notFoundPage(ctx(), `${NS}Nope`));
+  });
+
+  it("home page groups terms by kind with anchors", () => {
+    const html = homePage(ctx());
+    expect(html).toContain('<h2 id="classes">Classes</h2>');
+    expect(html).toContain('<h2 id="object-properties">Object properties</h2>');
+    expect(html).toContain('<h2 id="individuals">Individuals</h2>');
+    expect(html).not.toContain('id="datatypes"');
+    expect(html).toContain('<li id="Bicycle"><a class="name" href="/Bicycle">Bicycle</a>');
+    expect(html).toContain("1.0.0");
+  });
+
+  it("renders OWL restrictions in Manchester syntax on the term page", () => {
+    const html = termPage(ctx(), describeIri(`${NS}Bicycle`));
+    expect(html).toMatch(/<a href="\/hasPart"[^>]*>has part<\/a> <span class="kw">some<\/span> <a href="\/Frame"/);
+    expect(html).toContain('<link rel="alternate" type="text/turtle" href="/Bicycle.ttl">');
+    expect(html).toContain("A human-powered vehicle");
+    expect(html).toContain(">owl:Class</span>");
+    // Labels come first in the properties table
+    expect(html.indexOf("rdfs:label")).toBeLessThan(html.indexOf("rdfs:comment"));
+  });
+
+  it("lists the owner of a restriction under Referenced by", () => {
+    const html = termPage(ctx(), describeIri(`${NS}Frame`));
+    const ref = html.slice(html.indexOf('id="referenced-by"'));
+    expect(ref).toMatch(/<a href="\/Bicycle"[^>]*>Bicycle<\/a> &middot; <a [^>]*>rdfs:subClassOf<\/a> &middot; /);
+    expect(ref).toContain('<span class="kw">some</span> <a href="/Frame"');
+  });
+
+  it("renders unions, cardinalities, lists and other blank nodes", () => {
+    const b = (v: string): Term => ({ kind: "bnode", value: v, datatype: null, lang: null });
+    const i = (v: string): Term => ({ kind: "iri", value: v, datatype: null, lang: null });
+    const n = (v: string): Term => ({ kind: "literal", value: v, datatype: "http://www.w3.org/2001/XMLSchema#nonNegativeInteger", lang: null });
+    const owl = (l: string) => i(`http://www.w3.org/2002/07/owl#${l}`);
+    const rdf = (l: string) => i(`http://www.w3.org/1999/02/22-rdf-syntax-ns#${l}`);
+    const triples: Triple[] = [
+      [i(`${NS}X`), owl("equivalentClass"), b("_:u")],
+      [b("_:u"), owl("unionOf"), b("_:l1")],
+      [b("_:l1"), rdf("first"), i(`${NS}A`)],
+      [b("_:l1"), rdf("rest"), b("_:l2")],
+      [b("_:l2"), rdf("first"), b("_:r")],
+      [b("_:l2"), rdf("rest"), rdf("nil")],
+      [b("_:r"), owl("onProperty"), i(`${NS}p`)],
+      [b("_:r"), owl("minQualifiedCardinality"), n("1")],
+      [b("_:r"), owl("onClass"), i(`${NS}B`)],
+      [i(`${NS}X`), i(`${NS}other`), b("_:o")],
+      [b("_:o"), i(`${NS}note`), b("_:o")],
+      [i(`${NS}X`), owl("disjointWith"), b("_:c")],
+      [b("_:c"), owl("complementOf"), i(`${NS}A`)],
+    ];
+    const html = termPage(ctx(), { iri: `${NS}X`, triples });
+    expect(html).toContain('(<a href="/A" title=":A">:A</a> <span class="kw">or</span> (<a href="/p"');
+    expect(html).toContain('<span class="kw">min</span> 1 <a href="/B"');
+    expect(html).toContain('<span class="kw">not</span> <a href="/A"');
+    // The self-referencing blank node ends instead of looping
+    expect(html).toContain('<ul class="bnode">');
+    expect(html).toContain('<span class="muted">...</span>');
+  });
+
+  it("escapes labels everywhere, including script data", () => {
+    const site = makeSite();
+    site.title = EVIL;
+    site.labels[`${NS}Frame`] = EVIL;
+    site.terms.find((t) => t.iri === `${NS}Frame`)!.label = EVIL;
+    const evilNs = `https://x.org/"</script><script>alert(1)</script>/`;
+    const pages = [
+      homePage(ctx({}, site)),
+      homePage(ctx({ namespace: evilNs }, site)),
+      termPage(ctx({}, site), describeIri(`${NS}Frame`)),
+      termPage(ctx({}, site), describeIri(`${NS}Bicycle`)),
+      notFoundPage(ctx({}, site), EVIL),
+    ];
+    for (const html of pages) {
+      expect(html).not.toContain(EVIL);
+      expect(html).not.toContain("<script>alert");
+      expect(html).not.toContain('"x")');
+    }
+    expect(pages[0]).toContain("&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt;");
+    // The JSON data block stays a single script element
+    const json = /<script type="application\/json" id="ontopub-data">(.*?)<\/script>/.exec(pages[1] ?? "");
+    expect(JSON.parse(json?.[1] ?? "{}").namespace).toBe(evilNs);
+    expect(escapeHtml(`<a href="x" title='y'>&</a>`)).toBe("&lt;a href=&quot;x&quot; title=&#39;y&#39;&gt;&amp;&lt;/a&gt;");
+  });
+
+  it("links external IRIs to themselves and never emits non-http hrefs", () => {
+    const i = (v: string): Term => ({ kind: "iri", value: v, datatype: null, lang: null });
+    const triples: Triple[] = [
+      [i(`${NS}X`), i("http://www.w3.org/2000/01/rdf-schema#seeAlso"), i("https://example.org/Thing")],
+      [i(`${NS}X`), i("http://www.w3.org/2000/01/rdf-schema#seeAlso"), i("javascript:alert(1)")],
+      [i(`${NS}X`), i("http://www.w3.org/2000/01/rdf-schema#seeAlso"), i("urn:x")],
+      [i("urn:y"), i(`${NS}X`), i("javascript:void(0)")],
+    ];
+    const site = makeSite();
+    site.license = "javascript:alert(1)";
+    const html = termPage(ctx({}, site), { iri: `${NS}X`, triples });
+    expect(html).toContain('<a href="https://example.org/Thing" title="https://example.org/Thing" rel="noopener">');
+    expect(html).toContain("urn:x");
+    const pages = [html, homePage(ctx({}, site))];
+    for (const page of pages) {
+      for (const href of hrefs(page)) expect(href).toMatch(/^(\/|https?:\/\/|#)/);
+    }
+  });
+
+  it("prefixes every internal link with the base path", () => {
+    const pages = [
+      homePage(ctx({ basePath: "/onto" })),
+      termPage(ctx({ basePath: "/onto" }), describeIri(`${NS}Bicycle`)),
+      sparqlPage(ctx({ basePath: "/onto" })),
+      notFoundPage(ctx({ basePath: "/onto" }), `${NS}Nope`),
+    ];
+    for (const page of pages) {
+      for (const href of hrefs(page).filter((h) => h.startsWith("/"))) expect(href).toMatch(/^\/onto\//);
+    }
+    expect(pages[0]).toContain('href="/onto/_ontopub/ontology.ttl"');
+    expect(pages[1]).toContain('href="/onto/Frame"');
+    expect(pages[2]).toContain('<sparql-editor endpoint="http://localhost:8787/onto/sparql"');
+    expect(pages[0]).toContain('"basePath":"/onto"');
+  });
+
+  it("hides search and SPARQL when disabled", () => {
+    const on = homePage(ctx());
+    expect(on).toContain('id="search"');
+    expect(on).toContain('href="/sparql"');
+    const off = homePage(
+      ctx({ search: { enabled: false, limit: 10 }, sparql: { enabled: false, editor: true } }),
+    );
+    expect(off).not.toContain('id="search"');
+    expect(off).not.toContain("<script");
+    expect(off).not.toContain("/sparql");
+    const noEditor = homePage(ctx({ sparql: { enabled: true, editor: false } }));
+    expect(noEditor).not.toContain('href="/sparql"');
+  });
+
+  it("adds the deployer's styles and fills in a custom layout", () => {
+    const site = makeSite();
+    site.css = ":root { --accent: #b5179e; }";
+    expect(homePage(ctx({}, site))).toContain("<style>:root { --accent: #b5179e; }</style>");
+
+    site.layout = '<html lang="{{lang}}"><title>{{title}}</title>{{styles}}<a href="{{base}}/">{{siteTitle}}</a>{{content}}<footer>Mine {{unknown}}</footer></html>';
+    const page = termPage(ctx({ basePath: "/onto" }, site), describeIri(`${NS}Frame`));
+    expect(page).toMatch(/^<html lang="en"><title>Frame &middot; Bike Ontology<\/title><style>/);
+    expect(page).toContain('<a href="/onto/">Bike Ontology</a>');
+    expect(page).toContain("<h1>Frame");
+    // Unknown placeholders are dropped, and the default header is gone.
+    expect(page).toContain("<footer>Mine </footer>");
+    expect(page).not.toContain('class="wrap bar"');
+  });
+});
