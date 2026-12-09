@@ -1,12 +1,12 @@
 // The search endpoint: the Orama index the build made, queried by full
-// text, and the term embeddings, queried by meaning when the build made them.
+// text, and the entity embeddings, queried by meaning when the build made them.
 
 import { create, getByID, load, search, type AnyOrama, type RawData } from "@orama/orama";
-import { searchOptions, VECTORS_FILE, type SearchHit, type TermSummary } from "../shared";
+import { searchOptions, VECTORS_FILE, type SearchHit, type EntitySummary } from "../shared";
 import { CORS_HEADERS, fetchData, once, type Env } from "./env";
 import { loadVectors, mergeScores, nearest } from "./vectors";
 
-// Minimum cosine similarity for a term to count as a semantic match. With
+// Minimum cosine similarity for an entity to count as a semantic match. With
 // bge-small-en-v1.5, related texts score 0.6 to 0.8, unrelated ones up to 0.55.
 const SIMILARITY = 0.6;
 const MAX_LIMIT = 100;
@@ -20,12 +20,12 @@ const getIndex = once(async (env): Promise<AnyOrama> => {
 
 // Loads the embeddings once per isolate, at the first semantic search.
 const getVectors = once(async (env) =>
-  loadVectors(await (await fetchData(env, VECTORS_FILE)).arrayBuffer(), env.ONTOPUB.search.dimensions!),
+  loadVectors(await (await fetchData(env, VECTORS_FILE)).arrayBuffer(), env.SPARQLFLARE.search.dimensions!),
 );
 
 // GET /search?q=<text>&limit=<n>&kind=<Class|ObjectProperty|...>&mode=fulltext
 export async function handleSearch(url: URL, env: Env): Promise<Response> {
-  const config = env.ONTOPUB.search;
+  const config = env.SPARQLFLARE.search;
   const term = (url.searchParams.get("q") ?? "").trim();
   const limit = Math.min(Math.max(Number(url.searchParams.get("limit")) || config.limit, 1), MAX_LIMIT);
   const kind = url.searchParams.get("kind");
@@ -47,14 +47,14 @@ export async function handleSearch(url: URL, env: Env): Promise<Response> {
   const db = await getIndex(env);
   const fulltext = {
     term,
-    properties: ["label", "synonyms", "description"],
-    boost: { label: 3, synonyms: 2 },
+    properties: ["label", "text"],
+    boost: { label: 3 },
     ...(kind && { where: { kind: { eq: kind } } }),
   };
-  const document = (id: string) => getByID(db, id) as TermSummary | undefined;
+  const document = (id: string) => getByID(db, id) as EntitySummary | undefined;
 
   // [document id, score] of the results, best first. Hybrid: the full-text
-  // matches and the terms close in meaning, ranked together.
+  // matches and the entities close in meaning, ranked together.
   let ranked: [string, number][];
   if (vector) {
     const text = await search(db, { ...fulltext, limit: MAX_LIMIT });

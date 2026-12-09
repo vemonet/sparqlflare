@@ -1,4 +1,4 @@
-// Builds the search index of the ontology's terms: an Orama full-text
+// Builds the search index of the graph's entities: an Orama full-text
 // index, plus Workers AI embeddings for semantic search when credentials
 // are available.
 
@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { create, insertMultiple, save, type RawData } from "@orama/orama";
 import type { ResolvedConfig } from "../config";
 import { searchOptions } from "../shared";
-import type { TermDoc } from "./ontology";
+import type { EntityDoc } from "./graph";
 import { cfOutput } from "./cloudflare";
 
 // Texts per embedding request: the Workers AI limit.
@@ -17,18 +17,18 @@ const BATCH_SIZE = 100;
 export interface SearchIndex {
   /** The saved Orama full-text index, as JSON. */
   json: string;
-  /** The term embeddings, see `quantize`; undefined for a full-text only index. */
+  /** The entity embeddings, see `quantize`; undefined for a full-text only index. */
   vectors?: Int8Array;
   /** Size of the embeddings. */
   dimensions?: number;
 }
 
-export function buildSearchIndex(docs: TermDoc[], config: ResolvedConfig): SearchIndex {
+export function buildSearchIndex(docs: EntityDoc[], config: ResolvedConfig): SearchIndex {
   let vectors: number[][] | undefined;
   if (config.search.semantic && docs.length > 0) {
     try {
       vectors = embed(
-        docs.map((doc) => [doc.label, doc.synonyms, doc.description].filter(Boolean).join(". ")),
+        docs.map((doc) => [doc.label, doc.text].filter(Boolean).join(". ")),
         config.search.embeddingModel,
         config.root,
       );
@@ -41,12 +41,12 @@ export function buildSearchIndex(docs: TermDoc[], config: ResolvedConfig): Searc
     }
   }
 
-  // The document id is the term's position, which is also its row in the
+  // The document id is the entity's position, which is also its row in the
   // vectors file.
   const db = create(searchOptions());
   insertMultiple(
     db,
-    docs.map((doc, i) => ({ ...doc, id: String(i), description: doc.description ?? "" })),
+    docs.map((doc, i) => ({ ...doc, id: String(i) })),
   );
   return {
     json: JSON.stringify(slim(save(db))),
@@ -83,7 +83,7 @@ function slim(raw: RawData): RawData {
 // Embeds texts with a Workers AI model, through `cf ai run`: cf holds the
 // credentials, from CLOUDFLARE_API_TOKEN or from a `cf auth login`.
 function embed(texts: string[], model: string, cwd: string): number[][] {
-  const dir = mkdtempSync(join(tmpdir(), "ontopub-"));
+  const dir = mkdtempSync(join(tmpdir(), "sparqlflare-"));
   const body = join(dir, "body.json");
   try {
     const vectors: number[][] = [];

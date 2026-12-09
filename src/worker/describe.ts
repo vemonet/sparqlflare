@@ -3,7 +3,7 @@
 import type { Graph } from "rete-graph";
 import { parseTerm, type Triple } from "./terms";
 
-// Triples with the IRI as predicate can be most of the ontology (think
+// Triples with the IRI as predicate can be most of the graph (think
 // rdfs:label): a description keeps this many at most.
 const MAX_PREDICATE_TRIPLES = 1000;
 
@@ -19,7 +19,7 @@ async function match(graph: Graph, pattern: Pattern, limit = Infinity): Promise<
   return triples;
 }
 
-// Everything the ontology says about an IRI: the triples that have it as
+// Everything the graph says about an IRI: the triples that have it as
 // subject, predicate or object. Blank nodes are followed, so that class
 // expressions (OWL restrictions, RDF lists) come whole: downwards to all
 // they are made of, and upwards to the named resource they belong to.

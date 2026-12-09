@@ -1,20 +1,23 @@
 // The Worker: routes a request to the SPARQL endpoint, the search endpoint,
-// or the resolution of an ontology IRI with content negotiation.
+// or the resolution of an IRI of the graph with content negotiation.
 //
-//   /sparql          SPARQL endpoint, and its editor for browsers
-//   /search?q=...    search over the terms
-//   /                the ontology: home page, or the whole file in RDF
-//   /<local name>    the term <namespace><local name>: page, or its triples in RDF
+//   /sparql                 SPARQL endpoint, and its editor for browsers
+//   /search?q=...           search over the entities
+//   /                       the graph: home page, or the whole graph in RDF
+//   /entity/<local name>    the entity <namespace><local name>: page, or its
+//                           triples in RDF. The path is the entityPath of
+//                           the config; when the site hosts the namespace,
+//                           it is the namespace's own path.
 //
 // Appending .ttl, .rdf, .jsonld, .nt or .html to a path forces the format.
-// The files under /_ontopub/ are static assets, served without this Worker.
+// The files under /_sparqlflare/ are static assets, served without this Worker.
 
 import { RDF_FORMATS } from "../shared";
 import { negotiate } from "./conneg";
 import { describe } from "./describe";
 import { CORS_HEADERS, fetchData, getSite, message, text, type Env } from "./env";
 import { getGraph } from "./graph";
-import { homePage, notFoundPage, termPage } from "./html";
+import { homePage, notFoundPage, entityPage } from "./html";
 import { serializeRdf } from "./rdf";
 import { handleSearch } from "./search";
 import { handleSparql } from "./sparql";
@@ -40,7 +43,7 @@ export default {
 };
 
 async function route(request: Request, env: Env): Promise<Response> {
-  const config = env.ONTOPUB;
+  const config = env.SPARQLFLARE;
   const url = new URL(request.url);
   if (request.method === "OPTIONS") {
     return new Response(null, { headers: CORS_HEADERS });
@@ -61,15 +64,15 @@ async function route(request: Request, env: Env): Promise<Response> {
   if (config.search.enabled && path === "/search") {
     return handleSearch(url, env);
   }
-  return resolve(request, url, path, env);
+  return resolve(request, url, env);
 }
 
-// Serves the ontology (path "/") or one of its terms, as a page or as RDF.
-async function resolve(request: Request, url: URL, path: string, env: Env): Promise<Response> {
-  const config = env.ONTOPUB;
+// Serves the graph or one of its entities, as a page or as RDF.
+async function resolve(request: Request, url: URL, env: Env): Promise<Response> {
+  const config = env.SPARQLFLARE;
   // The format: forced by a file extension, else negotiated.
-  const extension = path.match(EXTENSION)?.[1];
-  const local = extension ? path.slice(0, -extension.length - 1) : path;
+  const extension = url.pathname.match(EXTENSION)?.[1];
+  const pathname = extension ? url.pathname.slice(0, -extension.length - 1) : url.pathname;
   const format = extension
     ? (RDF_FORMATS.find((rdf) => rdf.extension === extension)?.mediaType ?? HTML)
     : negotiate(request.headers.get("Accept"), OFFERED);
@@ -82,22 +85,24 @@ async function resolve(request: Request, url: URL, path: string, env: Env): Prom
   const site = await getSite(env);
   const context = { site, config, origin: url.origin };
 
-  // The ontology itself: its home page, or the file the build serialized.
-  if (local === "/" || local === "") {
+  // The graph itself, at the root of the site and at the namespace IRI:
+  // its home page, or the file the build serialized.
+  const isHome = (path: string) => pathname === path || pathname === `${path}/`;
+  if (isHome(config.basePath) || isHome(config.entityPath)) {
     if (format === HTML) return new Response(homePage(context), { headers });
     const file = RDF_FORMATS.find((rdf) => rdf.mediaType === format)!;
-    return new Response((await fetchData(env, `ontology.${file.extension}`)).body, { headers });
+    return new Response((await fetchData(env, `graph.${file.extension}`)).body, { headers });
   }
 
-  // A term: every triple that mentions its IRI.
-  const iri = pathToIri(config, config.basePath + local);
+  // An entity: every triple that mentions its IRI.
+  const iri = pathToIri(config, pathname);
   const triples = iri ? await describe(await getGraph(env), iri) : [];
   if (!iri || triples.length === 0) {
     const notFound = { ...headers, "Cache-Control": "no-cache" };
     return format === HTML
       ? new Response(notFoundPage(context, iri ?? url.href), { status: 404, headers: notFound })
-      : text(`No triple mentions <${iri ?? url.href}> in this ontology\n`, 404, { Vary: "Accept" });
+      : text(`No triple mentions <${iri ?? url.href}> in this graph\n`, 404, { Vary: "Accept" });
   }
-  if (format === HTML) return new Response(termPage(context, { iri, triples }), { headers });
+  if (format === HTML) return new Response(entityPage(context, { iri, triples }), { headers });
   return new Response(serializeRdf(triples, format, site.prefixes), { headers });
 }

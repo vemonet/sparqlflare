@@ -1,8 +1,9 @@
-// The ontopub.config.ts schema, its defaults, and how the CLI loads it.
+// The sparqlflare.config.ts schema, its defaults, and how the CLI loads it.
 
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { createJiti } from "jiti";
+import { DATA_DIR } from "./shared";
 
 export interface SparqlExample {
   /** What the query does, shown in the SPARQL editor. */
@@ -32,34 +33,48 @@ export interface SearchConfig {
   embeddingModel?: string;
   /** Results returned when a request gives no `limit`. Default: 10. */
   limit?: number;
+  /**
+   * IRIs of the predicates whose literal values are indexed. The name of an
+   * entity is always indexed. Default: rdfs:label and rdfs:comment.
+   */
+  predicates?: string[];
 }
 
-export interface OntopubConfig {
+export interface SparqlflareConfig {
   /**
    * Name of the Cloudflare Worker, which decides its workers.dev address:
    * https://<name>.<your-subdomain>.workers.dev
    */
   name: string;
   /**
-   * Namespace of the ontology: the IRI prefix shared by its terms, ending in
-   * `/` or `#`. A persistent one is recommended, e.g.
-   * "https://w3id.org/my-ontology/" redirecting to `baseUrl` (see the
-   * generated .htaccess). To try things out, use `baseUrl` + "/".
+   * Namespace of the graph: the IRI prefix shared by its entities, ending in
+   * `/` or `#`. The entity <namespace>Thing is served at
+   * <baseUrl>/entity/Thing (see `entityPath`). A persistent namespace is
+   * recommended, e.g. "https://w3id.org/my-graph/" redirecting to the site
+   * (see the generated .htaccess). To try things out, use `baseUrl` +
+   * "/entity/".
    */
   namespace: string;
+  /**
+   * Path of the site the entities are served under: "/resolve" serves
+   * <namespace>Thing at <baseUrl>/resolve/Thing, and "/" at <baseUrl>/Thing,
+   * beside /sparql and /search. Not used when the namespace is on the site
+   * itself: its IRIs are then served where they point. Default: "/entity".
+   */
+  entityPath?: string;
   /**
    * Public URL the site is deployed at, without trailing slash: its
    * workers.dev address or a custom domain. Defaults to `namespace` when
    * that is not a w3id.org or purl.org IRI.
    */
   baseUrl?: string;
-  /** Path to the ontology file (RDF/XML .owl, Turtle, N-Triples, JSON-LD...). */
-  ontology: string;
+  /** Path to the RDF file to publish (Turtle, RDF/XML .owl, N-Triples, JSON-LD...). */
+  graph: string;
   /** Preferred language for labels and descriptions. Default: "en". */
   lang?: string;
-  /** Site title. Defaults to the ontology's own title. */
+  /** Site title. Defaults to the title of the owl:Ontology in the graph, if any. */
   title?: string;
-  /** Site description. Defaults to the ontology's own description. */
+  /** Site description. Defaults to the description of the owl:Ontology, if any. */
   description?: string;
   sparql?: SparqlConfig;
   search?: SearchConfig;
@@ -67,7 +82,7 @@ export interface OntopubConfig {
   /**
    * Extra Worker configuration, merged over the generated `worker` of
    * cloudflare.config.ts (plain JSON values): e.g.
-   * `{ domains: ["onto.example.org"] }` to serve the site on a custom domain.
+   * `{ domains: ["kg.example.org"] }` to serve the site on a custom domain.
    */
   worker?: Record<string, unknown>;
 }
@@ -88,37 +103,46 @@ export interface UiConfig {
 }
 
 /** The config with every default filled in. */
-export interface ResolvedConfig extends Required<Omit<OntopubConfig, "title" | "description">> {
+export interface ResolvedConfig extends Required<Omit<SparqlflareConfig, "title" | "description">> {
   title?: string;
   description?: string;
   sparql: Required<SparqlConfig>;
   search: Required<SearchConfig>;
   /** Directory of the config file: relative paths start from here. */
   root: string;
+  /** Path the site is mounted at: "" or "/some/path". */
+  basePath: string;
+  /** Absolute path the entities are served under, base path included. */
+  entityPath: string;
 }
 
-/** Type helper for ontopub.config.ts. */
-export function defineConfig(config: OntopubConfig): OntopubConfig {
+/** Type helper for sparqlflare.config.ts. */
+export function defineConfig(config: SparqlflareConfig): SparqlflareConfig {
   return config;
 }
 
-export const CONFIG_FILES = ["ontopub.config.ts", "ontopub.config.js", "ontopub.config.mjs"];
+export const CONFIG_FILES = ["sparqlflare.config.ts", "sparqlflare.config.js", "sparqlflare.config.mjs"];
 
 const PERSISTENT_HOSTS = ["w3id.org", "purl.org"];
+// Paths of the site itself, which entities cannot be served under.
+const RESERVED_PATHS = ["sparql", "search", DATA_DIR];
+
+const RDFS = "http://www.w3.org/2000/01/rdf-schema#";
+const DEFAULT_PREDICATES = [`${RDFS}label`, `${RDFS}comment`];
 
 // Finds and loads the config file of `root`, then fills in the defaults.
 export async function loadConfig(root: string): Promise<ResolvedConfig> {
   const file = CONFIG_FILES.map((name) => resolve(root, name)).find((path) => existsSync(path));
   if (!file) {
-    throw new Error(`No ${CONFIG_FILES.join(" or ")} in ${root}. Create one with: ontopub init`);
+    throw new Error(`No ${CONFIG_FILES.join(" or ")} in ${root}. Create one with: sparqlflare init`);
   }
   const jiti = createJiti(import.meta.url);
-  const config = await jiti.import<OntopubConfig>(file, { default: true });
+  const config = await jiti.import<SparqlflareConfig>(file, { default: true });
   return resolveConfig(config, root);
 }
 
-export function resolveConfig(config: OntopubConfig, root: string): ResolvedConfig {
-  for (const field of ["name", "namespace", "ontology"] as const) {
+export function resolveConfig(config: SparqlflareConfig, root: string): ResolvedConfig {
+  for (const field of ["name", "namespace", "graph"] as const) {
     if (typeof config?.[field] !== "string" || !config[field]) {
       throw new Error(`Config field "${field}" is required`);
     }
@@ -145,11 +169,24 @@ export function resolveConfig(config: OntopubConfig, root: string): ResolvedConf
   }
   baseUrl = baseUrl.replace(/\/+$/, "");
 
+  // Entities are served at the namespace's own path when the site hosts it
+  // (their IRIs are those URLs), else under `entityPath` of the site.
+  const basePath = new URL(baseUrl).pathname.replace(/\/+$/, "");
+  const hosted = config.namespace.endsWith("/") && config.namespace.startsWith(`${baseUrl}/`);
+  const segments = (config.entityPath ?? "/entity").split("/").filter(Boolean);
+  if (segments.some((segment) => !/^[\w.~-]+$/.test(segment)) || RESERVED_PATHS.includes(segments[0] ?? "")) {
+    throw new Error(
+      `Config "entityPath" must be a path of letters, digits, "-", "_", "." or "~", ` +
+        `other than ${RESERVED_PATHS.map((path) => `/${path}`).join(", ")}: ${config.entityPath}`,
+    );
+  }
+  const entityPath = hosted ? namespaceUrl.pathname.replace(/\/+$/, "") : [basePath, ...segments].join("/");
+
   return {
     name: config.name,
     namespace: config.namespace,
     baseUrl,
-    ontology: resolve(root, config.ontology),
+    graph: resolve(root, config.graph),
     lang: config.lang ?? "en",
     title: config.title,
     description: config.description,
@@ -163,6 +200,7 @@ export function resolveConfig(config: OntopubConfig, root: string): ResolvedConf
       semantic: config.search?.semantic ?? false,
       embeddingModel: config.search?.embeddingModel ?? "@cf/baai/bge-small-en-v1.5",
       limit: config.search?.limit ?? 10,
+      predicates: config.search?.predicates?.length ? config.search.predicates : DEFAULT_PREDICATES,
     },
     ui: {
       ...(config.ui?.css && { css: resolve(root, config.ui.css) }),
@@ -170,5 +208,7 @@ export function resolveConfig(config: OntopubConfig, root: string): ResolvedConf
     },
     worker: config.worker ?? {},
     root,
+    basePath,
+    entityPath,
   };
 }

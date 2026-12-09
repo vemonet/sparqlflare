@@ -1,9 +1,9 @@
-// Semantic search over the term embeddings: the int8 rows the build wrote,
+// Semantic search over the entity embeddings: the int8 rows the build wrote,
 // compared to the query embedding with a plain scan. At 384 dimensions a
-// scan of 10,000 terms takes a few milliseconds, so no index is needed.
+// scan of 10,000 entities takes a few milliseconds, so no index is needed.
 
 export interface Vectors {
-  /** One row of `dimensions` components per term, in document id order. */
+  /** One row of `dimensions` components per entity, in document id order. */
   rows: Int8Array;
   /** Length of each row, computed once. */
   norms: Float32Array;

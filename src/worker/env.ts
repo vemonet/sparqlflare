@@ -6,7 +6,7 @@ export interface Env {
   /** Static assets: the files the build wrote under assets/. */
   ASSETS: { fetch(input: Request | URL | string): Promise<Response> };
   /** The site's config, from the generated cloudflare.config.ts. */
-  ONTOPUB: RuntimeConfig;
+  SPARQLFLARE: RuntimeConfig;
   /** Workers AI, bound only when the search index holds embeddings. */
   AI?: { run(model: string, input: { text: string[] }): Promise<{ data: number[][] }> };
 }
@@ -20,7 +20,7 @@ export const CORS_HEADERS = {
 // Fetches one of the build's data files. The host is a placeholder: the
 // assets binding only looks at the path.
 export async function fetchData(env: Env, name: string): Promise<Response> {
-  const response = await env.ASSETS.fetch(`https://assets.local${env.ONTOPUB.basePath}/${DATA_DIR}/${name}`);
+  const response = await env.ASSETS.fetch(`https://assets.local${env.SPARQLFLARE.basePath}/${DATA_DIR}/${name}`);
   if (!response.ok) {
     throw new Error(`Could not load ${name} from static assets: ${response.status}`);
   }
@@ -40,7 +40,7 @@ export function once<T>(load: (env: Env) => Promise<T>): (env: Env) => Promise<T
   };
 }
 
-// Terms, labels and metadata for the HTML pages.
+// Entities, labels and metadata for the HTML pages.
 export const getSite = once(async (env) => (await fetchData(env, "site.json")).json() as Promise<SiteData>);
 
 export function text(body: string, status = 200, headers: Record<string, string> = {}): Response {

@@ -1,3 +1,3 @@
-// Public API of the package: what an ontopub.config.ts imports.
+// Public API of the package: what a sparqlflare.config.ts imports.
 export { defineConfig } from "./config";
-export type { OntopubConfig, SearchConfig, SparqlConfig, SparqlExample } from "./config";
+export type { SparqlflareConfig, SearchConfig, SparqlConfig, SparqlExample } from "./config";

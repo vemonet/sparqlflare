@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// The ontopub command line: init, build, dev and deploy.
+// The sparqlflare command line: init, build, dev and deploy.
 
 import { copyFileSync, existsSync } from "node:fs";
 import { resolve } from "node:path";
@@ -8,13 +8,13 @@ import { build } from "./build/index";
 import { runCf, templatePath } from "./build/cloudflare";
 import { CONFIG_FILES, loadConfig } from "./config";
 
-const HELP = `ontopub: publish an ontology as a website on Cloudflare
+const HELP = `sparqlflare: publish a knowledge graph or an ontology as a website on Cloudflare
 
-Usage: ontopub <command> [--cwd <dir>] [-- <cf arguments>]
+Usage: sparqlflare <command> [--cwd <dir>] [-- <cf arguments>]
 
 Commands:
-  init      Create an ontopub.config.ts to fill in
-  build     Build the site into .ontopub/
+  init      Create an sparqlflare.config.ts to fill in
+  build     Build the site into .sparqlflare/
   dev       Build, then serve the site locally (cf dev)
   deploy    Build, then deploy the site to Cloudflare (cf deploy)
 
@@ -39,14 +39,14 @@ async function main(): Promise<number> {
 
   if (command === "init") {
     if (CONFIG_FILES.some((name) => existsSync(resolve(root, name)))) {
-      console.error("An ontopub config file already exists here.");
+      console.error("An sparqlflare config file already exists here.");
       return 1;
     }
-    copyFileSync(templatePath("ontopub.config.ts"), resolve(root, "ontopub.config.ts"));
+    copyFileSync(templatePath("sparqlflare.config.ts"), resolve(root, "sparqlflare.config.ts"));
     console.log(
-      "Created ontopub.config.ts: set the name, namespace, baseUrl and ontology file in it,\n" +
-        "then try the site with `ontopub dev` and publish it with `ontopub deploy`.\n" +
-        "Add .ontopub/ to your .gitignore.",
+      "Created sparqlflare.config.ts: set the name, namespace, baseUrl and graph file in it,\n" +
+        "then try the site with `sparqlflare dev` and publish it with `sparqlflare deploy`.\n" +
+        "Add .sparqlflare/ to your .gitignore.",
     );
     return 0;
   }

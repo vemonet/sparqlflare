@@ -1,17 +1,21 @@
-import { defineConfig } from "@vemonet/ontopub";
+import { defineConfig } from "@vemonet/sparqlflare";
 
 // Example site: the UniProt core ontology (CC BY 4.0), as published with
 // UniProt release 2026_04 (the file itself declares version 2026_03):
 // https://ftp.uniprot.org/pub/databases/uniprot/current_release/rdf/core.owl
+// Ontologies are one use of sparqlflare: any RDF knowledge graph works.
 // bike.ttl is a small ontology kept for reference, used by the tests.
 export default defineConfig({
   // Name of the Cloudflare Worker: https://uniprot-ontology.<your-subdomain>.workers.dev
   name: "uniprot-ontology",
-  // IRI prefix of the ontology's terms.
+  // IRI prefix of the entities: http://purl.uniprot.org/core/Protein gets the
+  // page <baseUrl>/entity/Protein.
   namespace: "http://purl.uniprot.org/core/",
+  // Path the entities are served under (this is the default; "/" for the root).
+  entityPath: "/entity",
   // Where the site is deployed.
   baseUrl: "https://uniprot-ontology.vemonet.workers.dev",
-  ontology: "./core.owl",
+  graph: "./core.owl",
   sparql: {
     examples: [
       {
@@ -47,7 +51,9 @@ SELECT ?annotation ?label WHERE {
   // The look of the pages: extra styles, and the default layout plus a footer.
   ui: { css: "./style.css", layout: "./layout.html" },
   search: {
-    // Off by default. Semantic search embeds the terms with Workers AI at
+    // Predicates whose values are indexed (these two are the default).
+    predicates: ["http://www.w3.org/2000/01/rdf-schema#label", "http://www.w3.org/2000/01/rdf-schema#comment"],
+    // Off by default. Semantic search embeds the entities with Workers AI at
     // build time, which needs a `npx cf auth login`. Without it the index is
     // full-text only.
     semantic: true,

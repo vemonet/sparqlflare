@@ -15,7 +15,7 @@ const PREFIXES: Record<string, string> = {
   rdfs: "http://www.w3.org/2000/01/rdf-schema#",
   xsd: "http://www.w3.org/2001/XMLSchema#",
   owl: "http://www.w3.org/2002/07/owl#",
-  "": "https://w3id.org/ontopub-example/",
+  "": "https://w3id.org/sparqlflare-example/",
   dcterms: "http://purl.org/dc/terms/",
   skos: "http://www.w3.org/2004/02/skos/core#",
 };

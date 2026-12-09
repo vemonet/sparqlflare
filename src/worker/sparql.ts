@@ -21,8 +21,8 @@ export async function handleSparql(request: Request, url: URL, env: Env): Promis
   const accept = request.headers.get("Accept");
   const query = await extractQuery(request, url);
   if (query === undefined) {
-    if (env.ONTOPUB.sparql.editor && acceptsHtml(accept)) {
-      const page = sparqlPage({ site: await getSite(env), config: env.ONTOPUB, origin: url.origin });
+    if (env.SPARQLFLARE.sparql.editor && acceptsHtml(accept)) {
+      const page = sparqlPage({ site: await getSite(env), config: env.SPARQLFLARE, origin: url.origin });
       return new Response(page, { headers: { "Content-Type": "text/html; charset=utf-8", Vary: "Accept" } });
     }
     return text("Missing SPARQL query. Pass ?query=... or POST a SPARQL query body.\n", 400);

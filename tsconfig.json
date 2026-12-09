@@ -16,7 +16,7 @@
     "noEmit": true,
     "skipLibCheck": true,
     "paths": {
-      "@vemonet/ontopub": [
+      "@vemonet/sparqlflare": [
         "./src/index.ts"
       ]
     }
@@ -24,7 +24,7 @@
   "include": [
     "src",
     "test",
-    "example/ontopub.config.ts",
+    "example/sparqlflare.config.ts",
     "tsdown.config.ts"
   ]
 }

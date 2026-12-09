@@ -1,5 +1,5 @@
 // RDF terms as the Worker handles them, and the mapping between the IRIs of
-// the ontology and the paths of the site.
+// the namespace and the paths of the site.
 
 import type { RuntimeConfig } from "../shared";
 
@@ -55,11 +55,11 @@ export function termToken(term: Term): string {
   return `"${body}"`;
 }
 
-// The ontology IRI a site path stands for: the namespace followed by the
-// path below the base path. Undefined for a path outside the base path.
+// The IRI a site path stands for: the namespace followed by the path below
+// the entity path. Undefined for a path outside the entity path.
 export function pathToIri(config: RuntimeConfig, pathname: string): string | undefined {
-  if (pathname !== config.basePath && !pathname.startsWith(`${config.basePath}/`)) return undefined;
-  const local = pathname.slice(config.basePath.length + 1);
+  if (!pathname.startsWith(`${config.entityPath}/`)) return undefined;
+  const local = pathname.slice(config.entityPath.length + 1);
   try {
     return config.namespace + decodeURIComponent(local);
   } catch {
@@ -67,8 +67,8 @@ export function pathToIri(config: RuntimeConfig, pathname: string): string | und
   }
 }
 
-// The site path of an IRI in the ontology's namespace; undefined for others.
+// The site path of an IRI of the namespace; undefined for others.
 export function iriToPath(config: RuntimeConfig, value: string): string | undefined {
   if (!value.startsWith(config.namespace)) return undefined;
-  return `${config.basePath}/${encodeURI(value.slice(config.namespace.length)).replaceAll("#", "%23").replaceAll("?", "%3F")}`;
+  return `${config.entityPath}/${encodeURI(value.slice(config.namespace.length)).replaceAll("#", "%23").replaceAll("?", "%3F")}`;
 }

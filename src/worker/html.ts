@@ -1,7 +1,7 @@
 // HTML pages of the site, rendered server side as complete documents.
 // Pure functions: no Node APIs, no dependencies, every dynamic string escaped.
 
-import { RDF_FORMATS, type RuntimeConfig, type SiteData, type TermKind } from "../shared";
+import { RDF_FORMATS, type RuntimeConfig, type SiteData, type EntityKind } from "../shared";
 import { iriToPath, type Term, type Triple } from "./terms";
 
 export interface PageContext {
@@ -34,7 +34,7 @@ const RDF_FIRST = `${RDF}first`;
 const RDF_REST = `${RDF}rest`;
 const RDF_NIL = `${RDF}nil`;
 
-// Predicates holding the description of a term, in order of preference.
+// Predicates holding the description of an entity, in order of preference.
 const DESCRIPTION_PREDICATES = [
   `${RDFS}comment`,
   `${SKOS}definition`,
@@ -56,8 +56,8 @@ const TOP_PREDICATES = [
   `${OWL}inverseOf`,
 ];
 
-// Home page groups: term kind -> heading and anchor.
-const KIND_GROUPS: { kind: TermKind; heading: string; id: string }[] = [
+// Home page groups: entity kind -> heading and anchor.
+const KIND_GROUPS: { kind: EntityKind; heading: string; id: string }[] = [
   { kind: "Class", heading: "Classes", id: "classes" },
   { kind: "ObjectProperty", heading: "Object properties", id: "object-properties" },
   { kind: "DatatypeProperty", heading: "Datatype properties", id: "datatype-properties" },
@@ -66,7 +66,7 @@ const KIND_GROUPS: { kind: TermKind; heading: string; id: string }[] = [
   { kind: "Individual", heading: "Individuals", id: "individuals" },
   { kind: "Datatype", heading: "Datatypes", id: "datatypes" },
 ];
-const MAX_TERMS_PER_GROUP = 500;
+const MAX_ENTITIES_PER_GROUP = 500;
 const MAX_USAGES = 50;
 const MAX_DEPTH = 8;
 
@@ -307,12 +307,12 @@ td li + li { margin-top: 0.25rem; }
 ul.bnode { margin: 0.25rem 0 0; padding-left: 1rem; border-left: 2px solid var(--border); list-style: none; font-size: 0.9375rem; }
 .literal { white-space: pre-wrap; }
 .toc { display: flex; flex-wrap: wrap; gap: 0.25rem 1.25rem; margin: 1rem 0; padding: 0; list-style: none; }
-ul.terms { margin: 0; padding: 0; list-style: none; }
-ul.terms li { padding: 0.5rem 0; border-bottom: 1px solid var(--border); }
-ul.terms li:target { background: var(--code-bg); }
-ul.terms .name { font-weight: 500; margin-right: 0.5rem; }
-ul.terms .iri { color: var(--muted); }
-ul.terms p { margin: 0.125rem 0 0; color: var(--muted); font-size: 0.9375rem; }
+ul.entities { margin: 0; padding: 0; list-style: none; }
+ul.entities li { padding: 0.5rem 0; border-bottom: 1px solid var(--border); }
+ul.entities li:target { background: var(--code-bg); }
+ul.entities .name { font-weight: 500; margin-right: 0.5rem; }
+ul.entities .iri { color: var(--muted); }
+ul.entities p { margin: 0.125rem 0 0; color: var(--muted); font-size: 0.9375rem; }
 input[type="search"] { width: 100%; padding: 0.5rem 0.75rem; font: inherit; color: var(--fg); background: var(--bg);
   border: 1px solid var(--border); border-radius: 6px; }
 #search-results:empty { display: none; }
@@ -339,11 +339,11 @@ function layout(ctx: PageContext, opts: LayoutOptions): string {
   const base = config.basePath;
   const pageTitle = opts.title === site.title ? escapeHtml(site.title) : `${escapeHtml(opts.title)} &middot; ${escapeHtml(site.title)}`;
   const description = opts.description ?? site.description;
-  // Navigation: SPARQL editor, then the whole ontology in each RDF format
+  // Navigation: SPARQL editor, then the whole graph in each RDF format
   const nav: string[] = [];
   if (config.sparql.enabled && config.sparql.editor) nav.push(`<a href="${escapeHtml(base)}/sparql">SPARQL</a>`);
   const downloads = RDF_FORMATS.map(
-    (f) => `<li><a href="${escapeHtml(`${base}/_ontopub/ontology.${f.extension}`)}">${f.name}</a></li>`,
+    (f) => `<li><a href="${escapeHtml(`${base}/_sparqlflare/graph.${f.extension}`)}">${f.name}</a></li>`,
   ).join("");
   nav.push(`<details class="menu"><summary>Download</summary><ul>${downloads}</ul></details>`);
   const slots: Record<string, string> = {
@@ -372,7 +372,7 @@ const scriptJson = (data: unknown) =>
 // Client side search: debounced fetch of /search, results built with textContent.
 const SEARCH_SCRIPT = `
 (() => {
-  const data = JSON.parse(document.getElementById("ontopub-data").textContent);
+  const data = JSON.parse(document.getElementById("sparqlflare-data").textContent);
   const input = document.getElementById("search");
   const results = document.getElementById("search-results");
   // Same rule as iriToPath on the server
@@ -380,7 +380,7 @@ const SEARCH_SCRIPT = `
     if (!/^https?:\\/\\//i.test(iri)) return null;
     if (!iri.startsWith(data.namespace)) return iri;
     const local = encodeURI(iri.slice(data.namespace.length)).replaceAll("#", "%23").replaceAll("?", "%3F");
-    return data.basePath + "/" + local;
+    return data.entityPath + "/" + local;
   };
   const el = (tag, cls, text) => {
     const node = document.createElement(tag);
@@ -439,31 +439,31 @@ export function homePage(ctx: PageContext): string {
     const label = escapeHtml(site.labels[site.license] ?? site.license);
     meta.push(isHttp(site.license) ? `<a href="${escapeHtml(site.license)}" rel="noopener license">License</a>` : `License: ${label}`);
   }
-  meta.push(`${site.terms.length} terms`, `${site.tripleCount} triples`);
+  meta.push(`${site.entities.length} entities`, `${site.tripleCount} triples`);
   parts.push(`<p class="meta">${meta.join(" &middot; ")}</p>`);
 
   // Search box, results filled by the inline script
   if (config.search.enabled) {
     parts.push(
-      `<input type="search" id="search" placeholder="Search terms" aria-label="Search terms" autocomplete="off">`,
-      `<ul id="search-results" class="terms"></ul>`,
-      `<script type="application/json" id="ontopub-data">${scriptJson({ namespace: config.namespace, basePath: config.basePath })}</script>`,
+      `<input type="search" id="search" placeholder="Search entities" aria-label="Search entities" autocomplete="off">`,
+      `<ul id="search-results" class="entities"></ul>`,
+      `<script type="application/json" id="sparqlflare-data">${scriptJson({ namespace: config.namespace, basePath: config.basePath, entityPath: config.entityPath })}</script>`,
       `<script>${SEARCH_SCRIPT}</script>`,
     );
   }
 
-  // Terms grouped by kind, sorted by label, with a table of contents
+  // Entities grouped by kind, sorted by label, with a table of contents
   const groups = KIND_GROUPS.map((g) => ({
     ...g,
-    terms: site.terms.filter((t) => t.kind === g.kind).sort((a, b) => a.label.localeCompare(b.label)),
+    terms: site.entities.filter((t) => t.kind === g.kind).sort((a, b) => a.label.localeCompare(b.label)),
   })).filter((g) => g.terms.length > 0);
   if (groups.length > 1) {
     const toc = groups.map((g) => `<li><a href="#${g.id}">${g.heading}</a> <span class="muted">(${g.terms.length})</span></li>`);
     parts.push(`<ul class="toc">${toc.join("")}</ul>`);
   }
   for (const g of groups) {
-    parts.push(`<h2 id="${g.id}">${g.heading}</h2>`, `<ul class="terms">`);
-    for (const term of g.terms.slice(0, MAX_TERMS_PER_GROUP)) {
+    parts.push(`<h2 id="${g.id}">${g.heading}</h2>`, `<ul class="entities">`);
+    for (const term of g.terms.slice(0, MAX_ENTITIES_PER_GROUP)) {
       const inNs = term.iri.startsWith(config.namespace) && term.iri.length > config.namespace.length;
       const id = inNs ? ` id="${escapeHtml(term.iri.slice(config.namespace.length))}"` : "";
       const target = hrefOf(ctx, term.iri);
@@ -475,15 +475,15 @@ export function homePage(ctx: PageContext): string {
       parts.push(`<li${id}>${name}<span class="iri" title="${escapeHtml(term.iri)}">${iriText}</span>${desc}</li>`);
     }
     parts.push(`</ul>`);
-    if (g.terms.length > MAX_TERMS_PER_GROUP) {
-      parts.push(`<p class="muted">Showing ${MAX_TERMS_PER_GROUP} of ${g.terms.length}. Use the search to find the others.</p>`);
+    if (g.terms.length > MAX_ENTITIES_PER_GROUP) {
+      parts.push(`<p class="muted">Showing ${MAX_ENTITIES_PER_GROUP} of ${g.terms.length}. Use the search to find the others.</p>`);
     }
   }
   return layout(ctx, { title: site.title, body: parts.join("\n") });
 }
 
 // ---------------------------------------------------------------------------
-// Term page
+// Entity page
 
 // Groups triples by a key, keeping first-seen order.
 function groupBy<T>(items: T[], key: (item: T) => string): Map<string, T[]> {
@@ -531,7 +531,7 @@ function findOwner(triples: Triple[], bnode: string): { owner: Term; predicate: 
   return undefined;
 }
 
-export function termPage(ctx: PageContext, description: Description): string {
+export function entityPage(ctx: PageContext, description: Description): string {
   const { site, config } = ctx;
   const { iri, triples } = description;
   const index = indexBySubject(triples);
@@ -547,7 +547,7 @@ export function termPage(ctx: PageContext, description: Description): string {
   );
   const desc = pickLiteral(ctx, descLiterals)?.value;
 
-  // RDF versions of the term, as alternate links and visible links
+  // RDF versions of the entity, as alternate links and visible links
   const path = iriToPath(config, iri);
   const formats = path ? RDF_FORMATS.map((f) => ({ ...f, href: `${path}.${f.extension}` })) : [];
   const head = formats
@@ -646,7 +646,7 @@ export function sparqlPage(ctx: PageContext): string {
 
 export function notFoundPage(ctx: PageContext, iri: string): string {
   const body = `<h1>Not found</h1>
-<p>No triples mention this IRI in the ontology:</p>
+<p>No triples mention this IRI in the graph:</p>
 <p class="iri">${escapeHtml(iri)}</p>
 <p><a href="${escapeHtml(ctx.config.basePath)}/">Back to the home page</a></p>`;
   return layout(ctx, { title: "Not found", body });

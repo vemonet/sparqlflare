@@ -5,7 +5,7 @@ import { resolve } from "node:path";
 import { create, load, search } from "@orama/orama";
 import { build as buildRete, open, type Graph } from "rete-graph";
 import { beforeAll, describe as suite, expect, it } from "vitest";
-import { readOntology, type Ontology } from "../src/build/ontology";
+import { readGraph, type GraphData } from "../src/build/graph";
 import { buildSearchIndex, quantize } from "../src/build/search";
 import { cloudflareConfig, htaccess } from "../src/build/cloudflare";
 import { resolveConfig } from "../src/config";
@@ -15,23 +15,25 @@ import { serializeRdf } from "../src/worker/rdf";
 import { iriToPath, pathToIri } from "../src/worker/terms";
 import { loadVectors, mergeScores, nearest } from "../src/worker/vectors";
 
-const NS = "https://w3id.org/ontopub-example/";
+const NS = "https://w3id.org/sparqlflare-example/";
+const RDFS = "http://www.w3.org/2000/01/rdf-schema#";
 const config = resolveConfig(
   {
-    name: "ontopub-example",
+    name: "sparqlflare-example",
     namespace: NS,
     baseUrl: "https://example.workers.dev/",
-    ontology: "bike.ttl",
-    search: { semantic: false },
+    graph: "bike.ttl",
+    // The default predicates, plus the alternative labels
+    search: { predicates: [`${RDFS}label`, `${RDFS}comment`, "http://www.w3.org/2004/02/skos/core#altLabel"] },
   },
   resolve(import.meta.dirname, "../example"),
 );
 
-let ontology: Ontology;
+let ontology: GraphData;
 let graph: Graph;
 
 beforeAll(async () => {
-  ontology = readOntology(config);
+  ontology = readGraph(config);
   graph = await open(await buildRete(serializeRdf(ontology.triples, "application/n-triples", {}), "nt"));
 });
 
@@ -40,22 +42,48 @@ suite("config", () => {
     expect(config.baseUrl).toBe("https://example.workers.dev");
     expect(config.sparql).toEqual({ enabled: true, editor: true, examples: [] });
     // Semantic search is opt-in
-    expect(resolveConfig({ name: "x", namespace: "https://onto.example.org/", ontology: "o.ttl" }, ".").search.semantic).toBe(
+    expect(resolveConfig({ name: "x", namespace: "https://onto.example.org/", graph: "o.ttl" }, ".").search.semantic).toBe(
       false,
     );
-    expect(() => resolveConfig({ name: "x", namespace: NS, ontology: "o.ttl" }, ".")).toThrow(/baseUrl/);
-    expect(resolveConfig({ name: "x", namespace: "https://onto.example.org/", ontology: "o.ttl" }, ".").baseUrl).toBe(
+    expect(() => resolveConfig({ name: "x", namespace: NS, graph: "o.ttl" }, ".")).toThrow(/baseUrl/);
+    // Search indexes rdfs:label and rdfs:comment unless told otherwise
+    const defaults = resolveConfig({ name: "x", namespace: "https://onto.example.org/", graph: "o.ttl", search: { predicates: [] } }, ".");
+    expect(defaults.search.predicates).toEqual([`${RDFS}label`, `${RDFS}comment`]);
+    expect(resolveConfig({ name: "x", namespace: "https://onto.example.org/", graph: "o.ttl" }, ".").baseUrl).toBe(
       "https://onto.example.org",
     );
-    expect(() => resolveConfig({ name: "x", namespace: "https://example.org/onto", ontology: "o.ttl" }, ".")).toThrow(
+    expect(() => resolveConfig({ name: "x", namespace: "https://example.org/onto", graph: "o.ttl" }, ".")).toThrow(
       /ending in/,
     );
+  });
+
+  it("serves entities under entityPath, or at the namespace path when the site hosts it", () => {
+    const at = (namespace: string, baseUrl?: string, entityPath?: string) =>
+      resolveConfig({ name: "x", namespace, graph: "o.ttl", ...(baseUrl && { baseUrl }), ...(entityPath && { entityPath }) }, ".")
+        .entityPath;
+    // The configured path, at the root with "/"
+    expect(at(NS, "https://example.org", "/resolve/")).toBe("/resolve");
+    expect(at(NS, "https://example.org", "id/thing")).toBe("/id/thing");
+    expect(at(NS, "https://example.org", "/")).toBe("");
+    expect(at(NS, "https://example.org/site", "/")).toBe("/site");
+    expect(() => at(NS, "https://example.org", "/sparql")).toThrow(/entityPath/);
+    expect(() => at(NS, "https://example.org", "/a b")).toThrow(/entityPath/);
+    expect(htaccess(resolveConfig({ ...config, entityPath: "/" }, config.root))).toContain(
+      "RewriteRule ^(.*)$ https://example.workers.dev/$1 [R=303,NE,L]",
+    );
+    // Namespace hosted elsewhere, or a hash namespace: a path of the site
+    expect(config.entityPath).toBe("/entity");
+    expect(at("https://w3id.org/kg/", "https://example.org/site")).toBe("/site/entity");
+    expect(at("https://example.org/onto#", "https://example.org/onto")).toBe("/onto/entity");
+    // Namespace on the site: its IRIs are the URLs
+    expect(at("https://kg.example.org/id/", "https://kg.example.org")).toBe("/id");
+    expect(at("https://onto.example.org/")).toBe("");
   });
 
   it("writes the Worker config for the cf CLI", () => {
     const runtime = { search: { enabled: true, limit: 10 } } as Parameters<typeof cloudflareConfig>[1];
     const file = cloudflareConfig({ ...config, worker: { domains: ["onto.example.org"] } }, runtime, "../worker.js");
-    expect(file).toContain('"name":"ontopub-example","entrypoint":"../worker.js"');
+    expect(file).toContain('"name":"sparqlflare-example","entrypoint":"../worker.js"');
     expect(file).toContain('"domains":["onto.example.org"]');
     expect(file).toContain("ASSETS: bindings.assets()");
     // Workers AI is bound only when the index holds embeddings.
@@ -67,36 +95,56 @@ suite("config", () => {
   it("reads the page layout and styles the config points to", () => {
     expect(ontology.site.layout).toContain("{{content}}");
     expect(ontology.site.css).toBeUndefined();
-    const custom = readOntology({ ...config, ui: { css: resolve(config.root, "style.css"), layout: resolve(config.root, "layout.html") } });
+    const custom = readGraph({ ...config, ui: { css: resolve(config.root, "style.css"), layout: resolve(config.root, "layout.html") } });
     expect(custom.site.css).toContain("--accent");
     expect(custom.site.layout).toContain("<footer");
   });
 
   it("writes the .htaccess redirect to the site", () => {
     const file = htaccess(config);
-    expect(file).toContain("RewriteRule ^(.*)$ https://example.workers.dev/$1 [R=303,NE,L]");
-    expect(file).toContain("ontopub-example/.htaccess");
+    expect(file).toContain("RewriteRule ^(.*)$ https://example.workers.dev/entity/$1 [R=303,NE,L]");
+    expect(file).toContain("sparqlflare-example/.htaccess");
   });
 });
 
-suite("readOntology", () => {
+suite("readGraph", () => {
   it("reads the ontology metadata", () => {
     expect(ontology.site.title).toBe("Bike Ontology");
     expect(ontology.site.version).toBe("1.0.0");
-    expect(ontology.site.ontologyIri).toBe("https://w3id.org/ontopub-example");
-    expect(ontology.site.prefixes["ontopub-example"]).toBe(NS);
+    expect(ontology.site.ontologyIri).toBe("https://w3id.org/sparqlflare-example");
+    expect(ontology.site.prefixes["sparqlflare-example"]).toBe(NS);
     expect(ontology.site.tripleCount).toBe(ontology.triples.length);
   });
 
-  it("lists the terms of the namespace with kind, label and synonyms", () => {
+  it("uses the vann:preferredNamespacePrefix of the ontology", () => {
+    // core.owl declares xmlns:core for its namespace, and prefers "up"
+    const uniprot = resolveConfig(
+      { name: "uniprot", namespace: "http://purl.uniprot.org/core/", baseUrl: "https://example.workers.dev", graph: "core.owl" },
+      resolve(import.meta.dirname, "../example"),
+    );
+    const { prefixes } = readGraph(uniprot).site;
+    expect(prefixes.up).toBe("http://purl.uniprot.org/core/");
+    expect(prefixes.core).toBeUndefined();
+  });
+
+  it("lists the entities of the namespace with kind, label and indexed text", () => {
     const byIri = Object.fromEntries(ontology.docs.map((doc) => [doc.iri, doc]));
     expect(ontology.docs).toHaveLength(20);
     expect(byIri[`${NS}Bicycle`]).toMatchObject({ kind: "Class", label: "Bicycle" });
-    expect(byIri[`${NS}Bicycle`]?.synonyms.split(", ").sort()).toEqual(["Bike", "Cycle", "Velo"]);
+    // Values of the configured predicates, without the name itself
+    expect(byIri[`${NS}Bicycle`]?.text.split("\n").sort()).toEqual([
+      "A human-powered vehicle with two wheels, steered with handlebars.",
+      "Bike",
+      "Cycle",
+      "Velo",
+    ]);
+    // With the default predicates, alternative labels are not indexed
+    const defaults = readGraph({ ...config, search: { ...config.search, predicates: [`${RDFS}label`, `${RDFS}comment`] } });
+    expect(defaults.docs.find((doc) => doc.iri === `${NS}Rider`)?.text).toBe("A person who rides a vehicle.");
     expect(byIri[`${NS}hasPart`]?.kind).toBe("ObjectProperty");
     expect(byIri[`${NS}weight`]?.kind).toBe("DatatypeProperty");
     expect(byIri[`${NS}Steel`]?.kind).toBe("Individual");
-    expect(ontology.site.terms[0]).not.toHaveProperty("synonyms");
+    expect(ontology.site.entities[0]).not.toHaveProperty("text");
   });
 });
 
@@ -127,7 +175,7 @@ suite("describe", () => {
 });
 
 suite("search index", () => {
-  it("finds terms by label, synonym and description", async () => {
+  it("finds entities by name and by the values of the indexed predicates", async () => {
     const index = buildSearchIndex(ontology.docs, config);
     expect(index.vectors).toBeUndefined();
     const db = create(searchOptions());
@@ -171,13 +219,14 @@ suite("search index", () => {
 });
 
 suite("paths", () => {
-  const runtime = { namespace: NS, basePath: "/onto" } as Parameters<typeof pathToIri>[0];
+  const runtime = { namespace: NS, basePath: "/onto", entityPath: "/onto/entity" } as Parameters<typeof pathToIri>[0];
 
   it("maps site paths to IRIs and back", () => {
-    expect(pathToIri(runtime, "/onto/Bicycle")).toBe(`${NS}Bicycle`);
-    expect(pathToIri(runtime, "/onto/a%20b")).toBe(`${NS}a b`);
-    expect(pathToIri(runtime, "/other/Bicycle")).toBeUndefined();
-    expect(iriToPath(runtime, `${NS}Bicycle`)).toBe("/onto/Bicycle");
+    expect(pathToIri(runtime, "/onto/entity/Bicycle")).toBe(`${NS}Bicycle`);
+    expect(pathToIri(runtime, "/onto/entity/a%20b")).toBe(`${NS}a b`);
+    expect(pathToIri(runtime, "/onto/Bicycle")).toBeUndefined();
+    expect(pathToIri(runtime, "/onto/sparql")).toBeUndefined();
+    expect(iriToPath(runtime, `${NS}Bicycle`)).toBe("/onto/entity/Bicycle");
     expect(iriToPath(runtime, "http://www.w3.org/2002/07/owl#Class")).toBeUndefined();
   });
 });

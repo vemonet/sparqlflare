@@ -1,11 +1,11 @@
 {
-  "name": "@vemonet/ontopub",
+  "name": "@vemonet/sparqlflare",
   "version": "0.1.0",
-  "description": "Publish an OWL ontology as a complete website on the Cloudflare free plan: resolvable IRIs with content negotiation, SPARQL endpoint, and hybrid search.",
+  "description": "Publish an RDF knowledge graph or ontology as a website on the Cloudflare free plan: resolvable IRIs with content negotiation, SPARQL endpoint, and search.",
   "license": "MIT",
   "type": "module",
   "bin": {
-    "ontopub": "./dist/cli.mjs"
+    "sparqlflare": "./dist/cli.mjs"
   },
   "exports": {
     ".": {
@@ -30,6 +30,7 @@
     "prepublishOnly": "npm run build"
   },
   "keywords": [
+    "knowledge-graph",
     "ontology",
     "owl",
     "rdf",

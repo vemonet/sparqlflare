@@ -1,4 +1,4 @@
-// The ontology's triples: the rete file the build made, opened with the
+// The triples of the graph: the rete file the build made, opened with the
 // rete engine.
 
 import { init, open } from "rete-graph";
@@ -9,6 +9,6 @@ import reteWasm from "./rete.wasm";
 // so opening it parses nothing: it costs a fetch from static assets.
 export const getGraph = once(async (env) => {
   await init(reteWasm);
-  const bytes = await (await fetchData(env, "ontology.rete")).arrayBuffer();
+  const bytes = await (await fetchData(env, "graph.rete")).arrayBuffer();
   return open(new Uint8Array(bytes));
 });

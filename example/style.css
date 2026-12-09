@@ -35,15 +35,19 @@ header nav > a, details.menu summary, .iri-line button { padding: 2px 4px; color
   background: #f4ffff; border: 1px dotted navy; border-radius: 0; }
 details.menu ul { background: #f4ffff; border: 1px dotted navy; border-radius: 0; }
 
-/* Home page: each term in a navy box, its name as the box heading. */
-ul.terms li { margin: 5px 0; padding: 5px; border: 1px solid navy; }
-ul.terms li:target { background: #f4ffff; }
-ul.terms .name { display: block; margin: 3px 0 0.6em; padding-bottom: 5px; border-bottom: 1px solid navy;
-  color: #005a9c; font-size: 120%; font-weight: normal; text-decoration: none; }
-ul.terms .iri { color: #000000; }
-ul.terms .iri::before, .iri-line .iri::before { content: "IRI: "; font-weight: bold; }
-ul.terms p { margin: 0.6em 0 0.2em; color: #000000; font-size: 100%; }
-ul.terms .badge { margin-right: 0.5em; }
+/* Home page: each term in a navy box. Its name is the box heading, with
+   the IRI dimmed on its right, and the description under a navy line. */
+ul.entities li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 0.75em; margin: 5px 0; padding: 6px 8px;
+  border: 1px solid navy; }
+ul.entities li:target { background: #f4ffff; }
+ul.entities .name { margin: 0; color: #005a9c; font-size: 120%; font-weight: normal; text-decoration: none; }
+ul.entities .iri, .iri-line .iri { color: #767676; font-size: 0.85em; }
+ul.entities p { flex-basis: 100%; margin: 6px 0 2px; padding-top: 6px; border-top: 1px solid navy; color: #000000;
+  font-size: 100%; }
+
+/* Term page: the IRI and its copy button on the line of the title. */
+h1:has(+ .iri-line) { display: inline-block; margin-right: 0.75em; }
+.iri-line { display: inline-flex; margin: 0; vertical-align: baseline; }
 input[type="search"] { border: 1px solid navy; border-radius: 0; }
 
 /* Kind of a term, datatype or language of a value: a light outlined pill. */

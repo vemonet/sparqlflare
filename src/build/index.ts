@@ -1,15 +1,15 @@
-// The build: turns the ontology file into the directory Wrangler deploys.
+// The build: turns the RDF file into the directory the cf CLI deploys.
 //
-//   .ontopub/
+//   .sparqlflare/
 //     cloudflare.config.ts              generated Worker config, for the cf CLI
 //     wrangler.config.ts, package.json  what cf needs to bundle the Worker
 //     .htaccess                         redirect from the namespace, if needed
-//     assets/<base path>/_ontopub/
-//       ontology.rete                   the triples, for the SPARQL engine
-//       ontology.{ttl,rdf,jsonld,nt}    the ontology to download
-//       site.json                       terms, labels and metadata for the pages
+//     assets/<base path>/_sparqlflare/
+//       graph.rete                      the triples, for the SPARQL engine
+//       graph.{ttl,rdf,jsonld,nt}       the graph to download
+//       site.json                       entities, labels and metadata for the pages
 //       search.json                     the Orama full-text search index
-//       search.vec                      the term embeddings, for semantic search
+//       search.vec                      the entity embeddings, for semantic search
 
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -18,9 +18,9 @@ import type { ResolvedConfig } from "../config";
 import { DATA_DIR, RDF_FORMATS, VECTORS_FILE, type RuntimeConfig } from "../shared";
 import { serializeRdf } from "../worker/rdf";
 import { iri, type Term, type Triple } from "../worker/terms";
-import { readOntology } from "./ontology";
+import { readGraph } from "./graph";
 import { buildSearchIndex } from "./search";
-import { htaccess, writeCloudflareProject } from "./cloudflare";
+import { entityUrl, htaccess, writeCloudflareProject } from "./cloudflare";
 
 const SH = "http://www.w3.org/ns/shacl#";
 const RDF_TYPE = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
@@ -29,33 +29,33 @@ const XSD_ANY_URI = "http://www.w3.org/2001/XMLSchema#anyURI";
 
 // Builds the site of `config` and returns the output directory.
 export async function build(config: ResolvedConfig): Promise<string> {
-  const outDir = join(config.root, ".ontopub");
-  const basePath = new URL(config.baseUrl).pathname.replace(/\/+$/, "");
+  const outDir = join(config.root, ".sparqlflare");
+  const { basePath } = config;
   const dataDir = join(outDir, "assets", basePath, DATA_DIR);
   rmSync(join(outDir, "assets"), { recursive: true, force: true });
   mkdirSync(dataDir, { recursive: true });
 
-  // 1. Read the ontology and list its terms.
-  const { site, triples, docs } = readOntology(config);
-  console.log(`- ${site.title}: ${triples.length} triples, ${docs.length} terms in ${config.namespace}`);
+  // 1. Read the graph and list its entities.
+  const { site, triples, docs } = readGraph(config);
+  console.log(`- ${site.title}: ${triples.length} triples, ${docs.length} entities in ${config.namespace}`);
   if (docs.length === 0) {
     console.warn(
-      `! No term of the ontology starts with the namespace ${config.namespace}: ` +
+      `! No typed IRI of the graph starts with the namespace ${config.namespace}: ` +
         "no IRI will resolve. Check the namespace in the config.",
     );
   }
 
-  // 2. The ontology in every RDF format, for download and content negotiation.
+  // 2. The graph in every RDF format, for download and content negotiation.
   for (const format of RDF_FORMATS) {
-    writeFileSync(join(dataDir, `ontology.${format.extension}`), serializeRdf(triples, format.mediaType, site.prefixes));
+    writeFileSync(join(dataDir, `graph.${format.extension}`), serializeRdf(triples, format.mediaType, site.prefixes));
   }
 
-  // 3. The rete file queried by the Worker: the ontology, plus the prefixes
+  // 3. The rete file queried by the Worker: the graph, plus the prefixes
   //    and example queries the SPARQL editor reads from the endpoint.
   const metadata = config.sparql.enabled ? sparqlMetadata(config, site.prefixes) : [];
   const rete = await buildRete(serializeRdf([...triples, ...metadata], "application/n-triples", {}), "nt");
-  writeFileSync(join(dataDir, "ontology.rete"), rete);
-  console.log(`- ontology.rete: ${(rete.length / 1024).toFixed(1)} kB`);
+  writeFileSync(join(dataDir, "graph.rete"), rete);
+  console.log(`- graph.rete: ${(rete.length / 1024).toFixed(1)} kB`);
 
   // 4. The search index.
   let dimensions: number | undefined;
@@ -81,6 +81,7 @@ export async function build(config: ResolvedConfig): Promise<string> {
   const runtime: RuntimeConfig = {
     namespace: config.namespace,
     basePath,
+    entityPath: config.entityPath,
     baseUrl: config.baseUrl,
     lang: config.lang,
     sparql: { enabled: config.sparql.enabled, editor: config.sparql.editor },
@@ -95,7 +96,9 @@ export async function build(config: ResolvedConfig): Promise<string> {
   // 6. The redirect from a namespace hosted elsewhere (w3id.org, purl.org...).
   if (!config.namespace.startsWith(config.baseUrl)) {
     writeFileSync(join(outDir, ".htaccess"), htaccess(config));
-    console.log(`- .htaccess: redirects ${config.namespace} to ${config.baseUrl}/ (see the file for how to use it)`);
+    console.log(
+      `- .htaccess: redirects ${config.namespace} to ${entityUrl(config)}/ (see the file for how to use it)`,
+    );
   }
   return outDir;
 }
