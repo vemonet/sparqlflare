@@ -8,6 +8,8 @@
 //                           triples in RDF. The path is the entityPath of
 //                           the config; when the site hosts the namespace,
 //                           it is the namespace's own path.
+//   /entity?iri=<IRI>       an IRI outside the namespace: what the graph
+//                           says about it
 //
 // Appending .ttl, .rdf, .jsonld, .nt or .html to a path forces the format.
 // The files under /_sparqlflare/ are static assets, served without this Worker.
@@ -27,6 +29,10 @@ const HTML = "text/html";
 // What a resource can be served as; HTML first, so it wins a bare */*.
 const OFFERED = [HTML, ...RDF_FORMATS.map((format) => format.mediaType)] as const;
 const EXTENSION = new RegExp(`\\.(html|${RDF_FORMATS.map((format) => format.extension).join("|")})$`);
+
+// What can be looked up as an IRI: a scheme, and no character that ends an
+// IRI in N-Triples.
+const IRI = /^[a-z][a-z0-9+.-]*:[^\s<>"{}|\\^`]*$/i;
 
 // The endpoints answer every query from scratch: keep crawlers out of them.
 const ROBOTS_TXT = (basePath: string) => `User-agent: *\nDisallow: ${basePath}/sparql\nDisallow: ${basePath}/search\n`;
@@ -88,15 +94,18 @@ async function resolve(request: Request, url: URL, env: Env): Promise<Response> 
   // The graph itself, at the root of the site and at the namespace IRI:
   // its home page, or the file the build serialized.
   const isHome = (path: string) => pathname === path || pathname === `${path}/`;
-  if (isHome(config.basePath) || isHome(config.entityPath)) {
+  // An IRI given whole, for those outside the namespace: <entity path>?iri=<IRI>
+  const given = isHome(config.entityPath) ? url.searchParams.get("iri") : null;
+  if (given === null && (isHome(config.basePath) || isHome(config.entityPath))) {
     if (format === HTML) return new Response(homePage(context), { headers });
     const file = RDF_FORMATS.find((rdf) => rdf.mediaType === format)!;
     return new Response((await fetchData(env, `graph.${file.extension}`)).body, { headers });
   }
 
-  // An entity: every triple that mentions its IRI.
-  const iri = pathToIri(config, pathname);
-  const triples = iri ? await describe(await getGraph(env), iri) : [];
+  // Any IRI of the namespace, listed as an entity or not: every triple that
+  // mentions it, read from the graph.
+  const iri = given ?? pathToIri(config, pathname);
+  const triples = iri && IRI.test(iri) ? await describe(await getGraph(env), iri) : [];
   if (!iri || triples.length === 0) {
     const notFound = { ...headers, "Cache-Control": "no-cache" };
     return format === HTML

@@ -83,8 +83,13 @@ export default defineConfig({
 | `ui.layout` | built-in | Path to an HTML file that replaces the page layout. |
 | `worker` | `{}` | Extra Worker configuration, merged over the `worker` of the generated [`cloudflare.config.ts`](https://developers.cloudflare.com/cf/projects/cloudflare-config/). Plain JSON values only. |
 
-An entity is an IRI of the namespace that has an `rdf:type`. Classes, properties and datatypes are listed as such,
-everything else as individuals. Names come from `rdfs:label`, `skos:prefLabel`, `dcterms:title`, `schema:name` or
+Every IRI of the namespace that a triple mentions, as subject, predicate or object, resolves: its description is
+read from the graph at request time. The home page and the search list the entities: the IRIs of the namespace that
+have an `rdf:type`. Classes, properties and datatypes are listed as such, everything else as individuals.
+
+IRIs outside the namespace have no path of their own, so they are looked up whole at `/entity?iri=<IRI>`. Pages link
+such an IRI to that page when the graph describes it (it is the subject of a triple), and to its own address
+otherwise. Names come from `rdfs:label`, `skos:prefLabel`, `dcterms:title`, `schema:name` or
 `foaf:name`, descriptions from `skos:definition`, `rdfs:comment`, `dcterms:description` or `schema:description`.
 
 Compact IRIs in pages, Turtle output and the SPARQL editor use the prefixes declared in the file. A
@@ -178,6 +183,7 @@ export default defineConfig({
 | `/entity/<local name>` | The entity `<namespace><local name>`: HTML page, or the triples that mention it. |
 | `/entity/<local name>.ttl` `.rdf` `.jsonld` `.nt` `.html` | The same in a fixed format, without content negotiation. |
 | `/entity/` | Where the namespace IRI itself lands: the same as `/`. |
+| `/entity?iri=<IRI>` | An IRI outside the namespace, URL-encoded: what the graph says about it. `/entity.ttl?iri=` and the other extensions fix the format. |
 | `/sparql` | SPARQL 1.1 Protocol endpoint (GET and POST, queries only). Editor page for browsers. |
 | `/search?q=<text>` | JSON `{ mode, hits: [{ iri, kind, label, description, score }] }`. |
 | `/_sparqlflare/graph.ttl` `.rdf` `.jsonld` `.nt` `.rete` | The whole graph in each format, as static assets. |

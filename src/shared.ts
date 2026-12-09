@@ -31,6 +31,11 @@ export interface SiteData {
   prefixes: Record<string, string>;
   /** Labels of every IRI that has one, for rendering links. */
   labels: Record<string, string>;
+  /**
+   * IRIs outside the namespace that the graph describes (subjects of
+   * triples): pages link them to their page on the site.
+   */
+  described: string[];
   entities: EntitySummary[];
   tripleCount: number;
   /**

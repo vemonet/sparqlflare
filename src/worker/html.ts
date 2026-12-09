@@ -2,7 +2,7 @@
 // Pure functions: no Node APIs, no dependencies, every dynamic string escaped.
 
 import { RDF_FORMATS, type RuntimeConfig, type SiteData, type EntityKind } from "../shared";
-import { iriToPath, type Term, type Triple } from "./terms";
+import { iriToPath, outsideIriPath, type Term, type Triple } from "./terms";
 
 export interface PageContext {
   site: SiteData;
@@ -87,12 +87,24 @@ export function escapeHtml(text: string): string {
 
 const isHttp = (value: string) => /^https?:\/\//i.test(value);
 
-// The href of an IRI: its site path when in the namespace, the IRI itself
-// when http(s), undefined otherwise (never link javascript:, urn:, ...).
+// The IRIs outside the namespace that the graph describes, as a set made
+// once per site data.
+const describedSets = new WeakMap<SiteData, Set<string>>();
+function isDescribed(site: SiteData, value: string): boolean {
+  let set = describedSets.get(site);
+  if (!set) describedSets.set(site, (set = new Set(site.described)));
+  return set.has(value);
+}
+
+// The href of an IRI: its site path when in the namespace, its page on the
+// site when the graph describes it, the IRI itself otherwise. Undefined
+// when not http(s) (never link javascript:, urn:, ...).
 function hrefOf(ctx: PageContext, value: string): { href: string; external: boolean } | undefined {
   if (!isHttp(value)) return undefined;
   const path = iriToPath(ctx.config, value);
-  return path !== undefined ? { href: path, external: false } : { href: value, external: true };
+  if (path !== undefined) return { href: path, external: false };
+  if (isDescribed(ctx.site, value)) return { href: outsideIriPath(ctx.config, value), external: false };
+  return { href: value, external: true };
 }
 
 // "prefix:local" using the longest matching namespace, undefined when none matches.
@@ -549,7 +561,10 @@ export function entityPage(ctx: PageContext, description: Description): string {
 
   // RDF versions of the entity, as alternate links and visible links
   const path = iriToPath(config, iri);
-  const formats = path ? RDF_FORMATS.map((f) => ({ ...f, href: `${path}.${f.extension}` })) : [];
+  const formats = RDF_FORMATS.map((f) => ({
+    ...f,
+    href: path ? `${path}.${f.extension}` : outsideIriPath(config, iri, f.extension),
+  }));
   const head = formats
     .map((f) => `<link rel="alternate" type="${f.mediaType}" href="${escapeHtml(f.href)}">`)
     .join("\n");
@@ -561,7 +576,8 @@ export function entityPage(ctx: PageContext, description: Description): string {
   );
   parts.push(`<h1>${escapeHtml(label)}${badges.join("")}</h1>`);
   parts.push(
-    `<div class="iri-line"><span class="iri">${escapeHtml(iri)}</span>` +
+    // An IRI outside the namespace links to where it lives
+    `<div class="iri-line"><span class="iri">${path || !isHttp(iri) ? escapeHtml(iri) : `<a href="${escapeHtml(iri)}" rel="noopener">${escapeHtml(iri)}</a>`}</span>` +
       `<button type="button" data-copy="${escapeHtml(iri)}">Copy</button></div>`,
   );
   if (desc) parts.push(`<p class="lead">${escapeHtml(desc)}</p>`);

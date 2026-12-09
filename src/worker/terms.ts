@@ -67,6 +67,12 @@ export function pathToIri(config: RuntimeConfig, pathname: string): string | und
   }
 }
 
+// The site URL of an IRI outside the namespace: the entity path with the
+// IRI as a query parameter, and the extension that forces a format.
+export function outsideIriPath(config: RuntimeConfig, value: string, extension?: string): string {
+  return `${config.entityPath || "/"}${extension ? `.${extension}` : ""}?iri=${encodeURIComponent(value)}`;
+}
+
 // The site path of an IRI of the namespace; undefined for others.
 export function iriToPath(config: RuntimeConfig, value: string): string | undefined {
   if (!value.startsWith(config.namespace)) return undefined;

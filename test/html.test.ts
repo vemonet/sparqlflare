@@ -87,6 +87,7 @@ function makeSite(): SiteData {
       dcterms: "http://purl.org/dc/terms/",
     },
     labels: { ...labels },
+    described: [],
     entities,
     tripleCount: ALL.length,
     layout: readFileSync(resolve(__dirname, "../templates/layout.html"), "utf8"),
@@ -238,6 +239,26 @@ describe("html pages", () => {
     for (const page of pages) {
       for (const href of hrefs(page)) expect(href).toMatch(/^(\/|https?:\/\/|#)/);
     }
+  });
+
+  it("gives an IRI outside the namespace a page, linked when the graph describes it", () => {
+    const i = (v: string): Term => ({ kind: "iri", value: v, datatype: null, lang: null });
+    const OUT = "https://example.org/Thing?a=1";
+    const triples: Triple[] = [
+      [i(`${NS}X`), i("http://www.w3.org/2000/01/rdf-schema#seeAlso"), i(OUT)],
+      [i(OUT), i("http://www.w3.org/2000/01/rdf-schema#seeAlso"), i(`${NS}X`)],
+    ];
+    const site = makeSite();
+    site.described = [OUT];
+    const local = "/entity?iri=https%3A%2F%2Fexample.org%2FThing%3Fa%3D1";
+    // Linked to its page on the site from the page of X
+    expect(entityPage(ctx({}, site), { iri: `${NS}X`, triples })).toContain(`<a href="${local}"`);
+    // Its own page: fixed formats, and a link to where the IRI lives
+    const page = entityPage(ctx({}, site), { iri: OUT, triples });
+    expect(page).toContain('href="/entity.ttl?iri=https%3A%2F%2Fexample.org%2FThing%3Fa%3D1"');
+    expect(page).toContain('<span class="iri"><a href="https://example.org/Thing?a=1" rel="noopener">');
+    // With entities at the root of the site
+    expect(entityPage(ctx({ entityPath: "" }, site), { iri: OUT, triples })).toContain('href="/.ttl?iri=https%3A');
   });
 
   it("prefixes every internal link with the base path", () => {

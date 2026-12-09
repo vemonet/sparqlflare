@@ -183,6 +183,7 @@ export function readGraph(config: ResolvedConfig): GraphData {
     license,
     prefixes: collectPrefixes(text, format, config, preferred),
     labels,
+    described: [...subjects].filter((value) => !value.startsWith(config.namespace)),
     entities: docs.map(({ iri, kind, label, description }) => ({ iri, kind, label, ...(description && { description }) })),
     tripleCount: triples.length,
     // The look of the pages: the deployer's layout and styles, or the defaults.

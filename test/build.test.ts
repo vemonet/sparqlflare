@@ -124,6 +124,9 @@ suite("readGraph", () => {
     );
     const { prefixes } = readGraph(uniprot).site;
     expect(prefixes.up).toBe("http://purl.uniprot.org/core/");
+    // IRIs outside the namespace that the file describes
+    expect(readGraph(uniprot).site.described).toContain("http://xmlns.com/foaf/0.1/Image");
+    expect(ontology.site.described.every((iri) => !iri.startsWith(NS))).toBe(true);
     expect(prefixes.core).toBeUndefined();
   });
 
@@ -166,6 +169,15 @@ suite("describe", () => {
     const restriction = triples.find(([, p, o]) => p === "someValuesFrom" && o === `${NS}Frame`)![0];
     expect(triples).toContainEqual([`${NS}Bicycle`, "subClassOf", restriction]);
     expect(triples).toContainEqual([restriction, "onProperty", `${NS}hasPart`]);
+  });
+
+  it("describes any IRI the graph mentions, not only the listed entities", async () => {
+    // Untyped and only ever an object: not an entity, still resolvable
+    expect(ontology.docs.some((doc) => doc.iri === `${NS}BicycleGuide`)).toBe(false);
+    expect(tokens(await describe(graph, `${NS}BicycleGuide`))).toEqual([[`${NS}Bicycle`, "seeAlso", `${NS}BicycleGuide`]]);
+    // An IRI outside the namespace too
+    const uses = tokens(await describe(graph, "http://www.w3.org/2004/02/skos/core#altLabel"));
+    expect(uses).toContainEqual([`${NS}Rider`, "altLabel", "Cyclist"]);
   });
 
   it("includes uses as predicate, and nothing for an unknown IRI", async () => {

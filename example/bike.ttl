@@ -22,6 +22,7 @@
     rdfs:label "Bicycle"@en, "Velo"@fr ;
     rdfs:comment "A human-powered vehicle with two wheels, steered with handlebars."@en ;
     skos:altLabel "Bike"@en, "Cycle"@en ;
+    rdfs:seeAlso :BicycleGuide ;
     rdfs:subClassOf :Vehicle ,
         [ a owl:Restriction ; owl:onProperty :hasPart ; owl:someValuesFrom :Frame ] ,
         [ a owl:Restriction ; owl:onProperty :hasPart ; owl:someValuesFrom :Wheel ] .
