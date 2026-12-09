@@ -45,6 +45,13 @@ ul.entities .iri, .iri-line .iri { color: #767676; font-size: 0.85em; }
 ul.entities p { flex-basis: 100%; margin: 6px 0 2px; padding-top: 6px; border-top: 1px solid navy; color: #000000;
   font-size: 100%; }
 
+/* Home page: the WebVOWL view of the ontology (layout.html), in a navy box
+   that can be folded away. */
+details.webvowl { margin: 1em 0; }
+details.webvowl summary { color: #005a9c; cursor: pointer; }
+details.webvowl iframe { display: block; width: 100%; height: 480px; margin-top: 5px; border: 1px solid navy; }
+details.webvowl p { margin: 4px 0 0; color: #555555; font-size: 83%; }
+
 /* Term page: the IRI and its copy button on the line of the title. */
 h1:has(+ .iri-line) { display: inline-block; margin-right: 0.75em; }
 .iri-line { display: inline-flex; margin: 0; vertical-align: baseline; }

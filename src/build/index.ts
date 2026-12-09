@@ -4,6 +4,7 @@
 //     cloudflare.config.ts              generated Worker config, for the cf CLI
 //     wrangler.config.ts, package.json  what cf needs to bundle the Worker
 //     .htaccess                         redirect from the namespace, if needed
+//     assets/<base path>/               the static files of `ui.public`, if any
 //     assets/<base path>/_sparqlflare/
 //       graph.rete                      the triples, for the SPARQL engine
 //       graph.{ttl,rdf,jsonld,nt}       the graph to download
@@ -11,7 +12,7 @@
 //       search.json                     the Orama full-text search index
 //       search.vec                      the entity embeddings, for semantic search
 
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { build as buildRete } from "rete-graph";
 import type { ResolvedConfig } from "../config";
@@ -33,6 +34,9 @@ export async function build(config: ResolvedConfig): Promise<string> {
   const { basePath } = config;
   const dataDir = join(outDir, "assets", basePath, DATA_DIR);
   rmSync(join(outDir, "assets"), { recursive: true, force: true });
+  // The deployer's static files, at the root of the site. Copied first, so
+  // the files of the build win.
+  if (config.ui.public) cpSync(config.ui.public, join(outDir, "assets", basePath), { recursive: true });
   mkdirSync(dataDir, { recursive: true });
 
   // 1. Read the graph and list its entities.

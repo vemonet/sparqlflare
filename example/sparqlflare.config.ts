@@ -48,8 +48,10 @@ SELECT ?annotation ?label WHERE {
       },
     ],
   },
-  // The look of the pages: extra styles, and the default layout plus a footer.
-  ui: { css: "./style.css", layout: "./layout.html" },
+  // The look of the pages: extra styles, and the default layout plus a WebVOWL
+  // view and a footer. public/ holds the OOPS! report written by oops.ts,
+  // served at /oops.
+  ui: { css: "./style.css", layout: "./layout.html", public: "./public" },
   search: {
     // Predicates whose values are indexed (these two are the default).
     predicates: ["http://www.w3.org/2000/01/rdf-schema#label", "http://www.w3.org/2000/01/rdf-schema#comment"],

@@ -24,6 +24,7 @@
     "build": "tsdown",
     "dev": "npm run build && node dist/cli.mjs dev --cwd example",
     "example:build": "npm run build && node dist/cli.mjs build --cwd example",
+    "example:oops": "node example/oops.ts",
     "test": "vitest run",
     "lint": "oxlint",
     "typecheck": "tsc --noEmit",

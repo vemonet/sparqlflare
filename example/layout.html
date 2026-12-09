@@ -9,10 +9,27 @@
 </head>
 <body>
 <div class="ribbon"><span>published</span></div>
-<header><div class="wrap bar"><a class="home" href="{{base}}/">{{siteTitle}}</a><nav>{{nav}}</nav></div></header>
+<header><div class="wrap bar"><a class="home" href="{{base}}/">{{siteTitle}}</a><nav>{{nav}}<a href="{{base}}/oops">OOPS! report</a></nav></div></header>
 <main class="{{mainClass}}">
 {{content}}
 </main>
+<!-- WebVOWL view of the ontology, put on the home page by the script below.
+     The WebVOWL service fetches the ontology file itself, so it is given the
+     public address of the file at UniProt: the workers.dev address of this
+     site refuses its Java client (Cloudflare error 1010). -->
+<template id="webvowl">
+<details class="webvowl" open>
+  <summary>Visualization</summary>
+  <iframe title="WebVOWL visualization of the ontology" src="https://service.tib.eu/webvowl/#opts=sidebar=0;#iri=https://ftp.uniprot.org/pub/databases/uniprot/current_release/rdf/core.owl"></iframe>
+  <p>Drawn by <a href="https://service.tib.eu/webvowl/#iri=https://ftp.uniprot.org/pub/databases/uniprot/current_release/rdf/core.owl" rel="noopener">WebVOWL</a>: open it there for the full view.</p>
+</details>
+</template>
+<script>
+  // Only the home page lists the entities: the view goes under its search,
+  // before the table of contents and the classes.
+  const entities = document.querySelector("main .toc") ?? document.getElementById("classes");
+  if (entities) entities.before(document.getElementById("webvowl").content);
+</script>
 <footer><div class="wrap">
   The <a href="https://www.uniprot.org/">UniProt</a> core ontology is published by the UniProt Consortium under
   <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>.
