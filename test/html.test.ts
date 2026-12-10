@@ -2,7 +2,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import oxigraph from "oxigraph";
 import { describe, expect, it } from "vitest";
-import type { RuntimeConfig, SiteData } from "../src/shared";
+import type { EntitySummary, RuntimeConfig, SiteData } from "../src/shared";
 import { type Description, escapeHtml, homePage, notFoundPage, type PageContext, sparqlPage, entityPage } from "../src/worker/html";
 import type { Term, Triple } from "../src/worker/terms";
 
@@ -59,18 +59,24 @@ for (const t of ALL) {
   if (t[1].value === "http://www.w3.org/2000/01/rdf-schema#label" && t[2].lang === "en") labels[t[0].value] = t[2].value;
 }
 
-function makeSite(): SiteData {
-  const kinds: Record<string, SiteData["entities"][number]["kind"]> = {
+// The entities of the home page, with their labels
+function makeEntities(): EntitySummary[] {
+  const kinds: Record<string, EntitySummary["kind"]> = {
     "http://www.w3.org/2002/07/owl#Class": "Class",
     "http://www.w3.org/2002/07/owl#ObjectProperty": "ObjectProperty",
     "http://www.w3.org/2002/07/owl#DatatypeProperty": "DatatypeProperty",
     "http://www.w3.org/2002/07/owl#NamedIndividual": "Individual",
   };
-  const entities = ALL.flatMap((t) => {
+  return ALL.flatMap((t) => {
     const kind = kinds[t[2].value];
     if (!t[1].value.endsWith("#type") || !kind || !t[0].value.startsWith(NS)) return [];
     return [{ iri: t[0].value, kind, label: labels[t[0].value] ?? t[0].value }];
   });
+}
+
+function makeSite(): SiteData {
+  const entityCounts: SiteData["entityCounts"] = {};
+  for (const { kind } of makeEntities()) entityCounts[kind] = (entityCounts[kind] ?? 0) + 1;
   return {
     title: "Bike Ontology",
     description: "A small example ontology about bicycles.",
@@ -86,9 +92,7 @@ function makeSite(): SiteData {
       skos: "http://www.w3.org/2004/02/skos/core#",
       dcterms: "http://purl.org/dc/terms/",
     },
-    labels: { ...labels },
-    described: [],
-    entities,
+    entityCounts,
     tripleCount: ALL.length,
     layout: readFileSync(resolve(__dirname, "../templates/layout.html"), "utf8"),
   };
@@ -107,11 +111,16 @@ function makeConfig(overrides: Partial<RuntimeConfig> = {}): RuntimeConfig {
   };
 }
 
-const ctx = (overrides: Partial<RuntimeConfig> = {}, site = makeSite()): PageContext => ({
+// A page context, with the labels the Worker would read from the graph
+const ctx = (overrides: Partial<RuntimeConfig> = {}, site = makeSite(), extra: Partial<PageContext> = {}): PageContext => ({
   site,
   config: makeConfig(overrides),
   origin: "http://localhost:8787",
+  labels: { ...labels },
+  described: new Set(),
+  ...extra,
 });
+const home = (context: PageContext, entities = makeEntities()) => homePage(context, entities);
 
 const hrefs = (html: string) => [...html.matchAll(/href="([^"]*)"/g)].map((m) => m[1] ?? "");
 
@@ -127,7 +136,7 @@ const expectDocument = (html: string) => {
 describe("html pages", () => {
   it("renders complete documents and writes previews", () => {
     const pages = {
-      home: homePage(ctx()),
+      home: home(ctx()),
       Bicycle: entityPage(ctx(), describeIri(`${NS}Bicycle`)),
       Frame: entityPage(ctx(), describeIri(`${NS}Frame`)),
     };
@@ -141,13 +150,19 @@ describe("html pages", () => {
   });
 
   it("home page groups terms by kind with anchors", () => {
-    const html = homePage(ctx());
+    const html = home(ctx());
     expect(html).toContain('<h2 id="classes">Classes</h2>');
     expect(html).toContain('<h2 id="object-properties">Object properties</h2>');
     expect(html).toContain('<h2 id="individuals">Individuals</h2>');
     expect(html).not.toContain('id="datatypes"');
     expect(html).toContain('<li id="Bicycle"><a class="name" href="/entity/Bicycle">Bicycle</a>');
     expect(html).toContain("1.0.0");
+    // Counts come from the site data, the list only holds the first entities
+    const site = makeSite();
+    site.entityCounts.Class = 1200;
+    const capped = home(ctx({}, site));
+    expect(capped).toContain('<a href="#classes">Classes</a> <span class="muted">(1200)</span>');
+    expect(capped).toMatch(/Showing \d+ of 1200\. Use the search/);
   });
 
   it("renders OWL restrictions in Manchester syntax on the term page", () => {
@@ -200,14 +215,15 @@ describe("html pages", () => {
   it("escapes labels everywhere, including script data", () => {
     const site = makeSite();
     site.title = EVIL;
-    site.labels[`${NS}Frame`] = EVIL;
-    site.entities.find((t) => t.iri === `${NS}Frame`)!.label = EVIL;
+    const evilLabels = { ...labels, [`${NS}Frame`]: EVIL };
+    const entities = makeEntities();
+    entities.find((t) => t.iri === `${NS}Frame`)!.label = EVIL;
     const evilNs = `https://x.org/"</script><script>alert(1)</script>/`;
     const pages = [
-      homePage(ctx({}, site)),
-      homePage(ctx({ namespace: evilNs }, site)),
-      entityPage(ctx({}, site), describeIri(`${NS}Frame`)),
-      entityPage(ctx({}, site), describeIri(`${NS}Bicycle`)),
+      home(ctx({}, site), entities),
+      home(ctx({ namespace: evilNs }, site), entities),
+      entityPage(ctx({}, site, { labels: evilLabels }), describeIri(`${NS}Frame`)),
+      entityPage(ctx({}, site, { labels: evilLabels }), describeIri(`${NS}Bicycle`)),
       notFoundPage(ctx({}, site), EVIL),
     ];
     for (const html of pages) {
@@ -235,7 +251,7 @@ describe("html pages", () => {
     const html = entityPage(ctx({}, site), { iri: `${NS}X`, triples });
     expect(html).toContain('<a href="https://example.org/Thing" title="https://example.org/Thing" rel="noopener">');
     expect(html).toContain("urn:x");
-    const pages = [html, homePage(ctx({}, site))];
+    const pages = [html, home(ctx({}, site))];
     for (const page of pages) {
       for (const href of hrefs(page)) expect(href).toMatch(/^(\/|https?:\/\/|#)/);
     }
@@ -249,21 +265,23 @@ describe("html pages", () => {
       [i(OUT), i("http://www.w3.org/2000/01/rdf-schema#seeAlso"), i(`${NS}X`)],
     ];
     const site = makeSite();
-    site.described = [OUT];
+    const described = { described: new Set([OUT]) };
     const local = "/entity?iri=https%3A%2F%2Fexample.org%2FThing%3Fa%3D1";
     // Linked to its page on the site from the page of X
-    expect(entityPage(ctx({}, site), { iri: `${NS}X`, triples })).toContain(`<a href="${local}"`);
+    expect(entityPage(ctx({}, site, described), { iri: `${NS}X`, triples })).toContain(`<a href="${local}"`);
+    // Not linked to the site when the graph does not describe it
+    expect(entityPage(ctx({}, site), { iri: `${NS}X`, triples })).not.toContain(`<a href="${local}"`);
     // Its own page: fixed formats, and a link to where the IRI lives
-    const page = entityPage(ctx({}, site), { iri: OUT, triples });
+    const page = entityPage(ctx({}, site, described), { iri: OUT, triples });
     expect(page).toContain('href="/entity.ttl?iri=https%3A%2F%2Fexample.org%2FThing%3Fa%3D1"');
     expect(page).toContain('<span class="iri"><a href="https://example.org/Thing?a=1" rel="noopener">');
     // With entities at the root of the site
-    expect(entityPage(ctx({ entityPath: "" }, site), { iri: OUT, triples })).toContain('href="/.ttl?iri=https%3A');
+    expect(entityPage(ctx({ entityPath: "" }, site, described), { iri: OUT, triples })).toContain('href="/.ttl?iri=https%3A');
   });
 
   it("prefixes every internal link with the base path", () => {
     const pages = [
-      homePage(ctx({ basePath: "/onto", entityPath: "/onto/entity" })),
+      home(ctx({ basePath: "/onto", entityPath: "/onto/entity" })),
       entityPage(ctx({ basePath: "/onto", entityPath: "/onto/entity" }), describeIri(`${NS}Bicycle`)),
       sparqlPage(ctx({ basePath: "/onto", entityPath: "/onto/entity" })),
       notFoundPage(ctx({ basePath: "/onto", entityPath: "/onto/entity" }), `${NS}Nope`),
@@ -278,23 +296,23 @@ describe("html pages", () => {
   });
 
   it("hides search and SPARQL when disabled", () => {
-    const on = homePage(ctx());
+    const on = home(ctx());
     expect(on).toContain('id="search"');
     expect(on).toContain('href="/sparql"');
-    const off = homePage(
+    const off = home(
       ctx({ search: { enabled: false, limit: 10 }, sparql: { enabled: false, editor: true } }),
     );
     expect(off).not.toContain('id="search"');
     expect(off).not.toContain("<script");
     expect(off).not.toContain('href="/sparql"');
-    const noEditor = homePage(ctx({ sparql: { enabled: true, editor: false } }));
+    const noEditor = home(ctx({ sparql: { enabled: true, editor: false } }));
     expect(noEditor).not.toContain('href="/sparql"');
   });
 
   it("adds the deployer's styles and fills in a custom layout", () => {
     const site = makeSite();
     site.css = ":root { --accent: #b5179e; }";
-    expect(homePage(ctx({}, site))).toContain("<style>:root { --accent: #b5179e; }</style>");
+    expect(home(ctx({}, site))).toContain("<style>:root { --accent: #b5179e; }</style>");
 
     site.layout = '<html lang="{{lang}}"><title>{{title}}</title>{{styles}}<a href="{{base}}/">{{siteTitle}}</a>{{content}}<footer>Mine {{unknown}}</footer></html>';
     const page = entityPage(ctx({ basePath: "/onto", entityPath: "/onto/entity" }, site), describeIri(`${NS}Frame`));

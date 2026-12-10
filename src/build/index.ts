@@ -7,7 +7,8 @@
 //     assets/<base path>/_sparqlflare/
 //       graph.rete                      the triples, for the SPARQL engine
 //       graph.{ttl,rdf,jsonld,nt}.gz    the graph to download, gzipped
-//       site.json                       entities, labels and metadata for the pages
+//       site.json                       metadata of the graph for the pages
+//       entities.json                   the entities listed on the home page
 //       search.json                     the Orama full-text search index
 //       search.vec                      the entity embeddings, for semantic search
 
@@ -37,7 +38,7 @@ export async function build(config: ResolvedConfig): Promise<string> {
   mkdirSync(dataDir, { recursive: true });
 
   // 1. Read the graph and list its entities.
-  const { site, triples, docs } = readGraph(config);
+  const { site, triples, docs, home } = readGraph(config);
   console.log(`- ${site.title}: ${triples.length} triples, ${docs.length} entities in ${config.namespace}`);
   if (docs.length === 0) {
     console.warn(
@@ -78,6 +79,7 @@ export async function build(config: ResolvedConfig): Promise<string> {
 
   // 5. Page data, asset headers, Cloudflare project files.
   writeFileSync(join(dataDir, "site.json"), JSON.stringify(site));
+  writeFileSync(join(dataDir, "entities.json"), JSON.stringify(home));
   writeFileSync(
     join(outDir, "assets", "_headers"),
     `${basePath}/${DATA_DIR}/*\n  Access-Control-Allow-Origin: *\n`,

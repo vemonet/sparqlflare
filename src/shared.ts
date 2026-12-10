@@ -19,7 +19,12 @@ export interface EntitySummary {
   description?: string;
 }
 
-/** Static asset `site.json`: what the HTML pages need besides the triples. */
+/**
+ * Static asset `site.json`: what the HTML pages need besides the triples.
+ * Its size does not grow with the graph: labels are read from the graph
+ * for each page, and the entities listed on the home page are in
+ * `entities.json`.
+ */
 export interface SiteData {
   title: string;
   description?: string;
@@ -27,16 +32,12 @@ export interface SiteData {
   ontologyIri?: string;
   version?: string;
   license?: string;
+  /** Label of the license IRI, when the graph gives one. */
+  licenseLabel?: string;
   /** prefix -> namespace, from the graph file plus common vocabularies. */
   prefixes: Record<string, string>;
-  /** Labels of every IRI that has one, for rendering links. */
-  labels: Record<string, string>;
-  /**
-   * IRIs outside the namespace that the graph describes (subjects of
-   * triples): pages link them to their page on the site.
-   */
-  described: string[];
-  entities: EntitySummary[];
+  /** Number of entities of each kind. */
+  entityCounts: Partial<Record<EntityKind, number>>;
   tripleCount: number;
   /**
    * The page layout: HTML with `{{placeholders}}`, from `ui.layout` or the
@@ -80,6 +81,48 @@ export interface SearchHit {
 
 // Directory of the static assets the Worker reads, under the base path.
 export const DATA_DIR = "_sparqlflare";
+
+// Entities of each kind listed on the home page, first by label: the
+// others are found with the search. Static asset `entities.json` holds
+// these only, so that its size does not grow with the graph.
+export const HOME_ENTITIES_PER_KIND = 500;
+
+// Where the name of a resource comes from, in order of preference.
+export const LABEL_PREDICATES = [
+  "http://www.w3.org/2000/01/rdf-schema#label",
+  "http://www.w3.org/2004/02/skos/core#prefLabel",
+  "http://purl.org/dc/terms/title",
+  "http://purl.org/dc/elements/1.1/title",
+  "https://schema.org/name",
+  "http://schema.org/name",
+  "http://xmlns.com/foaf/0.1/name",
+];
+
+/** A literal value of a resource, as read to pick its label. */
+export interface LabelValue {
+  predicate: string;
+  value: string;
+  lang: string | null;
+}
+
+// 0 for the preferred language, 1 for no language, 2 for any other.
+export function languageRank(language: string | null, preferred: string): number {
+  if (language && (language === preferred || language.startsWith(`${preferred}-`))) return 0;
+  return language ? 2 : 1;
+}
+
+// The label of a resource, from its literal values: the first predicate of
+// LABEL_PREDICATES that has a non-empty value, in the preferred language
+// if it has one. The build and the Worker pick labels with this same rule.
+export function pickLabel(values: LabelValue[], lang: string): string | undefined {
+  for (const predicate of LABEL_PREDICATES) {
+    const best = values
+      .filter((value) => value.predicate === predicate && value.value.trim())
+      .sort((a, b) => languageRank(a.lang, lang) - languageRank(b.lang, lang))[0];
+    if (best) return best.value.trim();
+  }
+  return undefined;
+}
 
 // The graph in each RDF format: media type -> asset file extension.
 export const RDF_FORMATS = [

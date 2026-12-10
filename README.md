@@ -8,7 +8,7 @@ Given an RDF file, `sparqlflare` deploys a Cloudflare Worker that serves:
 - **A SPARQL endpoint** · answered in the Worker by the [rete](https://github.com/caviri/rete) engine, with the [SIB SPARQL editor](https://github.com/sib-swiss/sparql-editor) for browsers.
 - **A search endpoint** · full-text search over the entities with [Orama](https://github.com/oramasearch/orama), on the predicates you choose, and optionally hybrid search (full-text + semantic) with Workers AI embeddings.
 
-It suits small to medium graphs (see [the limits](#free-plan-limits)): a dataset, a thesaurus, a catalogue. Ontologies
+It suits graphs up to 450,000 to 1,000,000 triples (see [the limits](#free-plan-limits)): a dataset, a thesaurus, a catalogue. Ontologies
 are a very good use: classes and properties get resolvable IRIs, pages with their restrictions in Manchester syntax,
 and a place to query them. The [example](example) publishes the UniProt core ontology.
 
@@ -238,21 +238,42 @@ Worker on the free plan (1.4 MB and 2.0 MB gzipped), and rete needs no parsing a
 
 ### Free plan limits
 
-- Worker size: 3 MB gzipped. The Worker is about 2.1 MB.
-- CPU time: 10 ms per request, with tolerance for a Worker that exceeds it infrequently. Enough for lookups and
-  simple queries, heavy SPARQL queries can be cut off (a scan of all triples takes about 0.1 ms per 1,000 triples).
-  The first search of an isolate parses the search index, about 15 ms per 1,000 entities.
-- Workers AI, with `search.semantic`: 10,000 neurons per day for free. One search embeds one short text.
-- Static assets: 25 MiB per file. The `.rete` file takes about 55 bytes per triple, so it fits up to about 450,000
-  triples. The downloads are stored gzipped, about 10 times smaller (9 to 13 bytes per triple for the UniProt
-  ontology of the example), and stay far below the limit. The Worker serves them as stored to clients that accept
-  gzip (browsers, `curl --compressed`, most HTTP libraries), which decompress them on their own. For the others it
-  decompresses them itself, about 0.4 ms of CPU time per MB.
-- Memory: 128 MB per isolate, for the `.rete` file and the search index, both loaded whole. The search index is the
-  larger one: about 1.3 kB per entity in `search.json` and 7 kB once loaded, plus 0.4 kB per entity for the vectors.
+**Maximum size: 450,000 to 1,000,000 triples** (and about 10,000 entities with search on). The triple count
+depends on the data: the `.rete` file must stay under the 25 MiB limit of a static asset.
 
-In practice this suits graphs up to about 10,000 entities and 450,000 triples, not large knowledge graphs. These
-figures were measured in Node on synthetic graphs with 10 triples and 30 words of text per entity.
+| Limit | What it caps | Max |
+| --- | --- | --- |
+| 25 MiB per static asset · `graph.rete` | Triples. 25 bytes per triple for short literals, 55 for the UniProt ontology (long text, blank nodes) | 450k to 1M triples |
+| 128 MB memory per isolate | The search index, loaded whole: about 7 kB per entity, plus 0.4 kB for the vectors | about 10k entities with search |
+| 25 MiB per static asset · `search.json` | The search index: about 1.3 kB per entity | about 20k entities with search |
+| 3 MB gzipped Worker | The Worker is about 2.1 MB | fixed |
+
+Measured live on the free plan, on synthetic graphs (10 triples and 30 words of text per entity). The cold start is
+the first request of an isolate, here with a SPARQL query that joins 4 patterns, filters, groups and sorts:
+
+| Triples | `.rete` file | Cold start: CPU / total | Complex query, warm (CPU) | Lookup (CPU) |
+| --- | --- | --- | --- | --- |
+| 450k | 11.6 MB | 0.2 s / 1.2 s | 0.1 s | 2 ms |
+| 600k | 15.0 MB | 0.4 s / 1.4 s | 0.2 s | 3 ms |
+| 800k | 19.8 MB | 0.5 s / 2.0 s | 0.3 s | 2 ms |
+| 1M | 24.3 MB | 0.4 s / 2.5 s | 0.2 s | 1 ms |
+
+- Opening the `.rete` file costs about 2 ms, whatever its size: the cold start is mostly fetching the file from
+  static assets, about 1 s per 10 MB. The engine copies the file into its memory, and a query that scans the graph
+  uses about as much again: about 100 MB at 1M triples, within the 128 MB.
+- CPU time: the free plan announces 10 ms per request, but in practice requests are cut at about 2 s of CPU (error
+  1102). Lookups and entity pages take a few ms, a full scan about 0.2 ms per 1,000 triples. The first search of
+  an isolate parses the search index, about 15 ms per 1,000 entities.
+- The other data files do not grow with the graph: pages read the labels of the IRIs they show from the graph
+  (about 1 ms for 50 IRIs), and the home page lists the first 500 entities of each kind (`entities.json`), the
+  others being found with the search.
+- Workers AI, with `search.semantic`: 10,000 neurons per day for free. One search embeds one short text.
+
+Compared with loading the RDF into [Oxigraph](https://github.com/oxigraph/oxigraph) in the Worker at cold start
+(as [oxigraph-cloudflare-webworker](https://github.com/JervenBolleman/oxigraph-cloudflare-webworker) does), on the
+same graphs: Oxigraph parses the whole file on each cold start, about 1.5 s of CPU at 250k to 300k triples, and
+fails above about 350k triples, when that parsing passes the 2 s CPU cut. Once loaded it answers the complex query
+faster (about 25 ms of CPU). rete supports 3 times more triples, with a cold start that does not grow with the graph.
 
 ### Semantic search credentials
 

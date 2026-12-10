@@ -20,13 +20,14 @@
 import { DATA_DIR, RDF_FORMATS } from "../shared";
 import { acceptsGzip, negotiate } from "./conneg";
 import { describe } from "./describe";
-import { CORS_HEADERS, fetchData, getSite, message, text, type Env } from "./env";
+import { CORS_HEADERS, fetchData, getHomeEntities, getSite, message, text, type Env } from "./env";
 import { getGraph } from "./graph";
 import { homePage, notFoundPage, entityPage } from "./html";
+import { lookupTerms } from "./labels";
 import { serializeRdf } from "./rdf";
 import { handleSearch } from "./search";
 import { handleSparql } from "./sparql";
-import { pathToIri } from "./terms";
+import { iriToPath, pathToIri } from "./terms";
 
 const HTML = "text/html";
 // What a resource can be served as; HTML first, so it wins a bare */*.
@@ -127,20 +128,28 @@ async function resolve(request: Request, url: URL, env: Env): Promise<Response> 
   // An IRI given whole, for those outside the namespace: <entity path>?iri=<IRI>
   const given = isHome(config.entityPath) ? url.searchParams.get("iri") : null;
   if (given === null && (isHome(config.basePath) || isHome(config.entityPath))) {
-    if (format === HTML) return new Response(homePage(context), { headers });
+    if (format === HTML) return new Response(homePage(context, await getHomeEntities(env)), { headers });
     return serveDump(request, env, RDF_FORMATS.find((rdf) => rdf.mediaType === format)!);
   }
 
   // Any IRI of the namespace, listed as an entity or not: every triple that
   // mentions it, read from the graph.
   const iri = given ?? pathToIri(config, pathname);
-  const triples = iri && IRI.test(iri) ? await describe(await getGraph(env), iri) : [];
+  const graph = await getGraph(env);
+  const triples = iri && IRI.test(iri) ? await describe(graph, iri) : [];
   if (!iri || triples.length === 0) {
     const notFound = { ...headers, "Cache-Control": "no-cache" };
     return format === HTML
       ? new Response(notFoundPage(context, iri ?? url.href), { status: 404, headers: notFound })
       : text(`No triple mentions <${iri ?? url.href}> in this graph\n`, 404, { Vary: "Accept" });
   }
-  if (format === HTML) return new Response(entityPage(context, { iri, triples }), { headers });
+  if (format === HTML) {
+    // The labels of the IRIs on the page, and which of those outside the
+    // namespace have a page of their own, from the graph.
+    const iris = new Set([iri, ...triples.flatMap((triple) => triple.filter((term) => term.kind === "iri").map((term) => term.value))]);
+    const outside = [...iris].filter((value) => /^https?:\/\//i.test(value) && iriToPath(config, value) === undefined);
+    const terms = lookupTerms(graph, iris, outside, config.lang);
+    return new Response(entityPage({ ...context, ...terms }, { iri, triples }), { headers });
+  }
   return new Response(serializeRdf(triples, format, site.prefixes), { headers });
 }

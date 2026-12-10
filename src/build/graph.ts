@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import { extname } from "node:path";
 import * as oxigraph from "oxigraph";
 import type { ResolvedConfig } from "../config";
+import { HOME_ENTITIES_PER_KIND, LABEL_PREDICATES, languageRank, pickLabel } from "../shared";
 import type { SiteData, EntityKind, EntitySummary } from "../shared";
 import type { Term, Triple } from "../worker/terms";
 import { templatePath } from "./cloudflare";
@@ -56,15 +57,8 @@ const ENTITY_TYPES: [string, EntityKind][] = [
   [`${OWL}NamedIndividual`, "Individual"],
 ];
 
-// Where the name and the description shown for a resource come from.
-const LABEL_PROPERTIES = [
-  `${RDFS}label`,
-  `${SKOS}prefLabel`,
-  `${DCTERMS}title`,
-  `${DC}title`,
-  ...SCHEMA.map((schema) => `${schema}name`),
-  "http://xmlns.com/foaf/0.1/name",
-];
+// Where the description shown for a resource comes from (its name: from
+// LABEL_PREDICATES).
 const DESCRIPTION_PROPERTIES = [
   `${SKOS}definition`,
   IAO_DEFINITION,
@@ -87,6 +81,8 @@ export interface GraphData {
   /** The triples of the file, default graph only. */
   triples: Triple[];
   docs: EntityDoc[];
+  /** The entities listed on the home page: the first of each kind, by label. */
+  home: EntitySummary[];
 }
 
 export function readGraph(config: ResolvedConfig): GraphData {
@@ -119,16 +115,18 @@ export function readGraph(config: ResolvedConfig): GraphData {
   const types = (subject: oxigraph.Term): string[] =>
     store.match(subject, oxigraph.namedNode(`${RDF}type`), null, null).map((quad) => quad.object.value);
 
-  // Labels of every labelled IRI, in or out of the namespace, for link texts.
-  const labels: Record<string, string> = {};
-  for (const property of [...LABEL_PROPERTIES].reverse()) {
-    for (const quad of store.match(null, oxigraph.namedNode(property), null, null)) {
-      if (quad.subject.termType === "NamedNode") {
-        const label = literals(quad.subject, [property])[0];
-        if (label) labels[quad.subject.value] = label;
-      }
-    }
-  }
+  // The label of a resource, by the same rule as the Worker's pages.
+  const labelOf = (subject: oxigraph.Term): string | undefined =>
+    pickLabel(
+      LABEL_PREDICATES.flatMap((predicate) =>
+        store
+          .match(subject, oxigraph.namedNode(predicate), null, null)
+          .map((quad) => quad.object)
+          .filter((object): object is oxigraph.Literal => object.termType === "Literal")
+          .map((literal) => ({ predicate, value: literal.value, lang: literal.language || null })),
+      ),
+      config.lang,
+    );
 
   // Entities: typed IRIs in the namespace. Anything typed otherwise (e.g.
   // with a class of the graph) is an individual.
@@ -144,7 +142,7 @@ export function readGraph(config: ResolvedConfig): GraphData {
     const kind = ENTITY_TYPES.find(([type]) => subjectTypes.includes(type))?.[1] ?? (subjectTypes.length ? "Individual" : undefined);
     if (!kind) continue;
     const description = literals(subject, DESCRIPTION_PROPERTIES)[0];
-    const label = labels[value] ?? value.slice(config.namespace.length);
+    const label = labelOf(subject) ?? value.slice(config.namespace.length);
     docs.push({
       iri: value,
       kind,
@@ -159,11 +157,13 @@ export function readGraph(config: ResolvedConfig): GraphData {
   // The metadata of the graph, from its owl:Ontology resource.
   const ontology = store.match(null, oxigraph.namedNode(`${RDF}type`), oxigraph.namedNode(`${OWL}Ontology`), null)[0]?.subject;
   const first = (properties: string[]) => (ontology ? literals(ontology, properties)[0] : undefined);
-  const license =
+  const licenseTerm =
     ontology &&
     [`${DCTERMS}license`, "http://creativecommons.org/ns#license", "http://schema.org/license"]
       .flatMap((property) => store.match(ontology, oxigraph.namedNode(property), null, null))
-      .map((quad) => quad.object.value)[0];
+      .map((quad) => quad.object)[0];
+  const license = licenseTerm?.value;
+  const licenseLabel = licenseTerm?.termType === "NamedNode" ? labelOf(licenseTerm) : undefined;
 
   // The prefix the ontology asks for (vann:preferredNamespacePrefix), for
   // its vann:preferredNamespaceUri or else the configured namespace.
@@ -175,22 +175,30 @@ export function readGraph(config: ResolvedConfig): GraphData {
       ? [preferredPrefix, vann("preferredNamespaceUri") ?? config.namespace]
       : undefined;
 
+  // The home page lists the first entities of each kind, by label (docs
+  // are sorted): the others are found with the search.
+  const entityCounts: Partial<Record<EntityKind, number>> = {};
+  const home: EntitySummary[] = [];
+  for (const { iri, kind, label, description } of docs) {
+    entityCounts[kind] = (entityCounts[kind] ?? 0) + 1;
+    if (entityCounts[kind] <= HOME_ENTITIES_PER_KIND) home.push({ iri, kind, label, ...(description && { description }) });
+  }
+
   const site: SiteData = {
-    title: config.title ?? first(LABEL_PROPERTIES) ?? config.name,
+    title: config.title ?? first(LABEL_PREDICATES) ?? config.name,
     description: config.description ?? first(DESCRIPTION_PROPERTIES),
     ontologyIri: ontology?.termType === "NamedNode" ? ontology.value : undefined,
     version: first([`${OWL}versionInfo`]),
     license,
+    ...(licenseLabel && { licenseLabel }),
     prefixes: collectPrefixes(text, format, config, preferred),
-    labels,
-    described: [...subjects].filter((value) => !value.startsWith(config.namespace)),
-    entities: docs.map(({ iri, kind, label, description }) => ({ iri, kind, label, ...(description && { description }) })),
+    entityCounts,
     tripleCount: triples.length,
     // The look of the pages: the deployer's layout and styles, or the defaults.
     layout: readFileSync(config.ui.layout ?? templatePath("layout.html"), "utf8"),
     ...(config.ui.css && { css: readFileSync(config.ui.css, "utf8") }),
   };
-  return { site, triples, docs };
+  return { site, triples, docs, home };
 }
 
 // The RDF format of the file, from its extension and, for the
@@ -212,12 +220,6 @@ function detectFormat(path: string, text: string): string {
     throw new Error(`Unknown ontology file extension ${extension}: expected one of ${Object.keys(FORMATS).join(" ")}`);
   }
   return format;
-}
-
-// 0 for the preferred language, 1 for no language, 2 for any other.
-function languageRank(language: string, preferred: string): number {
-  if (language === preferred || language.startsWith(`${preferred}-`)) return 0;
-  return language ? 2 : 1;
 }
 
 function toTerm(term: oxigraph.Term): Term {

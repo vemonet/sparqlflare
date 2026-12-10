@@ -11,6 +11,7 @@ import { cloudflareConfig, htaccess } from "../src/build/cloudflare";
 import { resolveConfig } from "../src/config";
 import { searchOptions } from "../src/shared";
 import { describe } from "../src/worker/describe";
+import { lookupTerms } from "../src/worker/labels";
 import { serializeRdf } from "../src/worker/rdf";
 import { iriToPath, pathToIri } from "../src/worker/terms";
 import { loadVectors, mergeScores, nearest } from "../src/worker/vectors";
@@ -124,9 +125,6 @@ suite("readGraph", () => {
     );
     const { prefixes } = readGraph(uniprot).site;
     expect(prefixes.up).toBe("http://purl.uniprot.org/core/");
-    // IRIs outside the namespace that the file describes
-    expect(readGraph(uniprot).site.described).toContain("http://xmlns.com/foaf/0.1/Image");
-    expect(ontology.site.described.every((iri) => !iri.startsWith(NS))).toBe(true);
     expect(prefixes.core).toBeUndefined();
   });
 
@@ -147,7 +145,10 @@ suite("readGraph", () => {
     expect(byIri[`${NS}hasPart`]?.kind).toBe("ObjectProperty");
     expect(byIri[`${NS}weight`]?.kind).toBe("DatatypeProperty");
     expect(byIri[`${NS}Steel`]?.kind).toBe("Individual");
-    expect(ontology.site.entities[0]).not.toHaveProperty("text");
+    // The home page list and the counts, without the indexed text
+    expect(ontology.home).toHaveLength(20);
+    expect(ontology.home[0]).not.toHaveProperty("text");
+    expect(ontology.site.entityCounts).toMatchObject({ Class: 10, ObjectProperty: 4, Individual: 3 });
   });
 });
 
@@ -183,6 +184,21 @@ suite("describe", () => {
   it("includes uses as predicate, and nothing for an unknown IRI", async () => {
     expect(tokens(await describe(graph, `${NS}hasPart`))).toContainEqual([`${NS}hasPart`, "inverseOf", `${NS}partOf`]);
     expect(await describe(graph, `${NS}Nope`)).toEqual([]);
+  });
+});
+
+suite("page labels", () => {
+  it("reads labels with the same rule as the build, and which IRIs the graph describes", () => {
+    const iris = ontology.docs.map((doc) => doc.iri);
+    const { labels } = lookupTerms(graph, [...iris, `${NS}Nope`], [], "en");
+    for (const doc of ontology.docs) {
+      if (labels[doc.iri]) expect(labels[doc.iri]).toBe(doc.label);
+    }
+    expect(labels[`${NS}Bicycle`]).toBe("Bicycle");
+    expect(labels[`${NS}Nope`]).toBeUndefined();
+    // Only subjects of a triple are described: BicycleGuide is an object only
+    const { described } = lookupTerms(graph, [], [`${NS}Bicycle`, `${NS}BicycleGuide`, "bad iri>"], "en");
+    expect([...described]).toEqual([`${NS}Bicycle`]);
   });
 });
 

@@ -1,6 +1,6 @@
 // The Worker's bindings, and loading its data files from static assets.
 
-import { DATA_DIR, type RuntimeConfig, type SiteData } from "../shared";
+import { DATA_DIR, type EntitySummary, type RuntimeConfig, type SiteData } from "../shared";
 
 export interface Env {
   /** Static assets: the files the build wrote under assets/. */
@@ -40,8 +40,13 @@ export function once<T>(load: (env: Env) => Promise<T>): (env: Env) => Promise<T
   };
 }
 
-// Entities, labels and metadata for the HTML pages.
+// Metadata of the graph for the HTML pages.
 export const getSite = once(async (env) => (await fetchData(env, "site.json")).json() as Promise<SiteData>);
+
+// The entities listed on the home page.
+export const getHomeEntities = once(
+  async (env) => (await fetchData(env, "entities.json")).json() as Promise<EntitySummary[]>,
+);
 
 export function text(body: string, status = 200, headers: Record<string, string> = {}): Response {
   return new Response(body, {

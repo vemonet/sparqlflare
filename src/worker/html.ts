@@ -1,7 +1,7 @@
 // HTML pages of the site, rendered server side as complete documents.
 // Pure functions: no Node APIs, no dependencies, every dynamic string escaped.
 
-import { RDF_FORMATS, type RuntimeConfig, type SiteData, type EntityKind } from "../shared";
+import { RDF_FORMATS, type EntityKind, type EntitySummary, type RuntimeConfig, type SiteData } from "../shared";
 import { iriToPath, outsideIriPath, type Term, type Triple } from "./terms";
 
 export interface PageContext {
@@ -9,6 +9,10 @@ export interface PageContext {
   config: RuntimeConfig;
   /** Origin of the request, e.g. "http://localhost:8787": use it for absolute URLs. */
   origin: string;
+  /** Labels of the IRIs the page shows, read from the graph for this page. */
+  labels?: Record<string, string>;
+  /** IRIs outside the namespace that the graph describes, among those the page shows. */
+  described?: Set<string>;
 }
 
 /** Everything known about one IRI. */
@@ -66,7 +70,6 @@ const KIND_GROUPS: { kind: EntityKind; heading: string; id: string }[] = [
   { kind: "Individual", heading: "Individuals", id: "individuals" },
   { kind: "Datatype", heading: "Datatypes", id: "datatypes" },
 ];
-const MAX_ENTITIES_PER_GROUP = 500;
 const MAX_USAGES = 50;
 const MAX_DEPTH = 8;
 
@@ -87,15 +90,6 @@ export function escapeHtml(text: string): string {
 
 const isHttp = (value: string) => /^https?:\/\//i.test(value);
 
-// The IRIs outside the namespace that the graph describes, as a set made
-// once per site data.
-const describedSets = new WeakMap<SiteData, Set<string>>();
-function isDescribed(site: SiteData, value: string): boolean {
-  let set = describedSets.get(site);
-  if (!set) describedSets.set(site, (set = new Set(site.described)));
-  return set.has(value);
-}
-
 // The href of an IRI: its site path when in the namespace, its page on the
 // site when the graph describes it, the IRI itself otherwise. Undefined
 // when not http(s) (never link javascript:, urn:, ...).
@@ -103,7 +97,7 @@ function hrefOf(ctx: PageContext, value: string): { href: string; external: bool
   if (!isHttp(value)) return undefined;
   const path = iriToPath(ctx.config, value);
   if (path !== undefined) return { href: path, external: false };
-  if (isDescribed(ctx.site, value)) return { href: outsideIriPath(ctx.config, value), external: false };
+  if (ctx.described?.has(value)) return { href: outsideIriPath(ctx.config, value), external: false };
   return { href: value, external: true };
 }
 
@@ -127,7 +121,7 @@ function localName(ctx: PageContext, value: string): string {
   return cut >= 0 && cut < value.length - 1 ? value.slice(cut + 1) : value;
 }
 
-const labelOf = (ctx: PageContext, value: string) => ctx.site.labels[value] ?? compactIri(ctx, value) ?? value;
+const labelOf = (ctx: PageContext, value: string) => ctx.labels?.[value] ?? compactIri(ctx, value) ?? value;
 
 // A link to an IRI: label as text, compact name or IRI as title.
 function linkIri(ctx: PageContext, value: string): string {
@@ -439,7 +433,8 @@ const SEARCH_SCRIPT = `
 })();
 `;
 
-export function homePage(ctx: PageContext): string {
+// The home page, with `entities`: the first entities of each kind, by label.
+export function homePage(ctx: PageContext, entities: EntitySummary[]): string {
   const { site, config } = ctx;
   const parts: string[] = [`<h1>${escapeHtml(site.title)}</h1>`];
   if (site.description) parts.push(`<p class="lead">${escapeHtml(site.description)}</p>`);
@@ -448,10 +443,11 @@ export function homePage(ctx: PageContext): string {
   const meta: string[] = [`<span class="iri">${escapeHtml(site.ontologyIri ?? config.namespace)}</span>`];
   if (site.version) meta.push(`Version ${escapeHtml(site.version)}`);
   if (site.license) {
-    const label = escapeHtml(site.labels[site.license] ?? site.license);
+    const label = escapeHtml(site.licenseLabel ?? site.license);
     meta.push(isHttp(site.license) ? `<a href="${escapeHtml(site.license)}" rel="noopener license">License</a>` : `License: ${label}`);
   }
-  meta.push(`${site.entities.length} entities`, `${site.tripleCount} triples`);
+  const entityCount = Object.values(site.entityCounts).reduce((sum, count) => sum + count, 0);
+  meta.push(`${entityCount} entities`, `${site.tripleCount} triples`);
   parts.push(`<p class="meta">${meta.join(" &middot; ")}</p>`);
 
   // Search box, results filled by the inline script
@@ -467,15 +463,16 @@ export function homePage(ctx: PageContext): string {
   // Entities grouped by kind, sorted by label, with a table of contents
   const groups = KIND_GROUPS.map((g) => ({
     ...g,
-    terms: site.entities.filter((t) => t.kind === g.kind).sort((a, b) => a.label.localeCompare(b.label)),
+    count: site.entityCounts[g.kind] ?? 0,
+    terms: entities.filter((t) => t.kind === g.kind).sort((a, b) => a.label.localeCompare(b.label)),
   })).filter((g) => g.terms.length > 0);
   if (groups.length > 1) {
-    const toc = groups.map((g) => `<li><a href="#${g.id}">${g.heading}</a> <span class="muted">(${g.terms.length})</span></li>`);
+    const toc = groups.map((g) => `<li><a href="#${g.id}">${g.heading}</a> <span class="muted">(${g.count})</span></li>`);
     parts.push(`<ul class="toc">${toc.join("")}</ul>`);
   }
   for (const g of groups) {
     parts.push(`<h2 id="${g.id}">${g.heading}</h2>`, `<ul class="entities">`);
-    for (const term of g.terms.slice(0, MAX_ENTITIES_PER_GROUP)) {
+    for (const term of g.terms) {
       const inNs = term.iri.startsWith(config.namespace) && term.iri.length > config.namespace.length;
       const id = inNs ? ` id="${escapeHtml(term.iri.slice(config.namespace.length))}"` : "";
       const target = hrefOf(ctx, term.iri);
@@ -487,8 +484,8 @@ export function homePage(ctx: PageContext): string {
       parts.push(`<li${id}>${name}<span class="iri" title="${escapeHtml(term.iri)}">${iriText}</span>${desc}</li>`);
     }
     parts.push(`</ul>`);
-    if (g.terms.length > MAX_ENTITIES_PER_GROUP) {
-      parts.push(`<p class="muted">Showing ${MAX_ENTITIES_PER_GROUP} of ${g.terms.length}. Use the search to find the others.</p>`);
+    if (g.count > g.terms.length) {
+      parts.push(`<p class="muted">Showing ${g.terms.length} of ${g.count}. Use the search to find the others.</p>`);
     }
   }
   return layout(ctx, { title: site.title, body: parts.join("\n") });
@@ -544,7 +541,7 @@ function findOwner(triples: Triple[], bnode: string): { owner: Term; predicate: 
 }
 
 export function entityPage(ctx: PageContext, description: Description): string {
-  const { site, config } = ctx;
+  const { config } = ctx;
   const { iri, triples } = description;
   const index = indexBySubject(triples);
   const render = (t: Term) => renderTerm(ctx, index, t);
@@ -552,7 +549,7 @@ export function entityPage(ctx: PageContext, description: Description): string {
   const asObject = triples.filter((t) => t[2].kind === "iri" && t[2].value === iri);
   const asPredicate = triples.filter((t) => t[1].value === iri);
 
-  const label = site.labels[iri] ?? localName(ctx, iri);
+  const label = ctx.labels?.[iri] ?? localName(ctx, iri);
   const types = asSubject.filter((t) => t[1].value === RDF_TYPE && t[2].kind === "iri").map((t) => t[2].value);
   const descLiterals = DESCRIPTION_PREDICATES.flatMap((p) =>
     asSubject.filter((t) => t[1].value === p && t[2].kind === "literal").map((t) => t[2]),
