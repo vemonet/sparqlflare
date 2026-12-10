@@ -125,15 +125,15 @@ describe("serializeRdf", () => {
     const ttl = serializeRdf(
       [
         [iri(`${EX}a`), iri("http://www.w3.org/1999/02/22-rdf-syntax-ns#type"), iri(`${EX}B`)],
-        [iri(`${EX}a`), iri(`${EX}p`), iri(`${EX}123`)],
+        [iri(`${EX}a`), iri(`${EX}p`), iri(`${EX}trailing.`)],
         [iri(`${EX}a`), iri(`${EX}p`), iri(`${EX}c`)],
       ],
       "text/turtle",
       PREFIXES,
     );
-    expect(ttl).toContain("@prefix ex: <http://example.org/> .");
+    expect(ttl).toContain("@prefix ex: <http://example.org/>.");
     expect(ttl).not.toContain("@prefix owl:");
-    expect(ttl).toContain("ex:a a ex:B ;\n    ex:p <http://example.org/123>, ex:c .");
+    expect(ttl).toContain("ex:a a ex:B;\n    ex:p <http://example.org/trailing.>, ex:c.");
   });
 
   it("declares generated namespaces in RDF/XML", () => {

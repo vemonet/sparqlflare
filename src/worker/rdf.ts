@@ -1,7 +1,10 @@
 // Serializers for RDF graphs (Turtle, RDF/XML, JSON-LD, N-Triples) and SPARQL
-// results (JSON, XML, CSV, TSV). The rete engine has none, so they are written
-// here as pure functions over the plain Term objects it returns.
+// results (JSON, XML, CSV, TSV). The rete engine has none. Turtle and
+// N-Triples are written by N3.js, from the RDF/JS community. The rest is
+// written here: RDF/JS has no RDF/XML serializer, and its JSON-LD one would
+// double the size of the Worker script.
 
+import { DataFactory, Writer, type Quad, type Quad_Object, type Quad_Predicate, type Quad_Subject } from "n3";
 import type { RdfMediaType } from "../shared";
 import { type Term, type Triple, termToken } from "./terms";
 
@@ -10,15 +13,17 @@ const RDF_TYPE = `${RDF_NS}type`;
 
 /** Serialize triples to Turtle, RDF/XML, JSON-LD or N-Triples. */
 export function serializeRdf(triples: Triple[], mediaType: RdfMediaType, prefixes: Record<string, string>): string {
+  // RDF-star triple terms, which a query can return, are left out.
+  const plain = triples.filter(([s, , o]) => s.kind !== "triple" && o.kind !== "triple");
   switch (mediaType) {
     case "text/turtle":
-      return toTurtle(triples, prefixes);
+      return writeN3(toQuads(bySubject(plain)), { prefixes: usedPrefixes(plain, prefixes) });
     case "application/rdf+xml":
-      return toRdfXml(triples, prefixes);
+      return toRdfXml(plain, prefixes);
     case "application/ld+json":
-      return toJsonLd(triples);
+      return toJsonLd(plain);
     case "application/n-triples":
-      return triples.map(([s, p, o]) => `${termToken(s)} ${termToken(p)} ${termToken(o)} .\n`).join("");
+      return writeN3(toQuads(plain), { format: "N-Triples" });
   }
 }
 
@@ -36,83 +41,69 @@ function groupTriples(triples: Triple[]): { subject: Term; predicates: { predica
   return [...subjects.values()].map((g) => ({ subject: g.subject, predicates: [...g.predicates.values()] }));
 }
 
-// Escapes a string for a double-quoted Turtle or N-Triples literal.
-function escapeLiteral(text: string): string {
-  // oxlint-disable-next-line no-control-regex
-  return text.replace(/["\\\u0000-\u001f\u007f]/g, (c) => {
-    if (c === '"') return '\\"';
-    if (c === "\\") return "\\\\";
-    if (c === "\n") return "\\n";
-    if (c === "\r") return "\\r";
-    if (c === "\t") return "\\t";
-    return `\\u${c.charCodeAt(0).toString(16).padStart(4, "0").toUpperCase()}`;
-  });
+// The triples with those of a subject, then of a predicate, side by side:
+// the Turtle writer only groups what follows each other.
+function bySubject(triples: Triple[]): Triple[] {
+  return groupTriples(triples).flatMap(({ subject, predicates }) =>
+    predicates.flatMap(({ predicate, objects }) => objects.map((object): Triple => [subject, predicate, object])),
+  );
 }
 
 // ---------------------------------------------------------------------------
-// Turtle
+// Turtle and N-Triples, with N3.js
+
+// A term of the rete engine as an RDF/JS term.
+function toRdfJs(term: Term) {
+  if (term.kind === "iri") return DataFactory.namedNode(term.value);
+  if (term.kind === "bnode") return DataFactory.blankNode(term.value.replace(/^_:/, ""));
+  return DataFactory.literal(term.value, term.lang || (term.datatype ? DataFactory.namedNode(term.datatype) : undefined));
+}
+
+function toQuads(triples: Triple[]): Quad[] {
+  return triples.map(([s, p, o]) =>
+    DataFactory.quad(toRdfJs(s) as Quad_Subject, toRdfJs(p) as Quad_Predicate, toRdfJs(o) as Quad_Object),
+  );
+}
 
 const PN_PREFIX = /^([A-Za-z]([A-Za-z0-9_.-]*[A-Za-z0-9_-])?)?$/;
-const SAFE_LOCAL = /^([A-Za-z_][A-Za-z0-9_-]*)?$/;
 
-function toTurtle(triples: Triple[], prefixes: Record<string, string>): string {
-  // Usable prefixes, longest namespace first so the most specific one wins.
-  const candidates = Object.entries(prefixes)
-    .filter(([name, ns]) => PN_PREFIX.test(name) && ns)
-    .sort((a, b) => b[1].length - a[1].length);
-  const used = new Set<string>();
-
-  // An IRI as a prefixed name when the local part is safe, else as <iri>.
-  const iriToken = (value: string): string => {
-    for (const [name, ns] of candidates) {
-      if (value.startsWith(ns) && SAFE_LOCAL.test(value.slice(ns.length))) {
-        used.add(name);
-        return `${name}:${value.slice(ns.length)}`;
-      }
+// The prefixes whose namespace starts an IRI of the triples: the Turtle
+// writer declares every prefix it is given, used or not.
+function usedPrefixes(triples: Triple[], prefixes: Record<string, string>): Record<string, string> {
+  const iris = new Set<string>();
+  for (const [s, p, o] of triples) {
+    // rdf:type is written "a"
+    for (const term of p.value === RDF_TYPE ? [s, o] : [s, p, o]) {
+      if (term.kind === "iri") iris.add(term.value);
+      else if (term.datatype) iris.add(term.datatype);
     }
-    return escapeIri(value);
-  };
-  const token = (term: Term): string => {
-    if (term.kind === "iri") return iriToken(term.value);
-    if (term.kind !== "literal") return term.value;
-    const body = `"${escapeLiteral(term.value)}"`;
-    if (term.lang) return `${body}@${term.lang}`;
-    if (term.datatype) return `${body}^^${iriToken(term.datatype)}`;
-    return body;
-  };
-
-  // Body first, so that the prefixes actually used are known for the header.
-  const blocks = groupTriples(triples).map(({ subject, predicates }) => {
-    const lines = predicates.map(({ predicate, objects }) => {
-      const p = predicate.value === RDF_TYPE ? "a" : token(predicate);
-      return `${p} ${objects.map(token).join(", ")}`;
-    });
-    return `${token(subject)} ${lines.join(" ;\n    ")} .\n`;
-  });
-  const header = candidates
-    .filter(([name]) => used.has(name))
-    .map(([name, ns]) => `@prefix ${name}: ${escapeIri(ns)} .\n`)
-    .join("");
-  return [header, ...blocks].filter(Boolean).join("\n");
+  }
+  const values = [...iris];
+  return Object.fromEntries(
+    Object.entries(prefixes).filter(([name, ns]) => PN_PREFIX.test(name) && ns && values.some((iri) => iri.startsWith(ns))),
+  );
 }
 
-// An IRI as an IRIREF token, with characters it forbids written as \u escapes.
-function escapeIri(value: string): string {
-  const body = value.replace(
-    // oxlint-disable-next-line no-control-regex
-    /[\u0000-\u0020<>"{}|^`\\]/g,
-    (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0").toUpperCase()}`,
-  );
-  return `<${body}>`;
+// Turtle or N-Triples. Without an output stream the N3.js writer is
+// synchronous: it calls back before end() returns.
+function writeN3(quads: Quad[], options: { format?: string; prefixes?: Record<string, string> }): string {
+  let text = "";
+  const writer = new Writer(options);
+  writer.addQuads(quads);
+  writer.end((error, result) => {
+    if (error) throw error;
+    text = result ?? "";
+  });
+  return text;
 }
 
 // ---------------------------------------------------------------------------
-// JSON-LD (expanded form)
+// JSON-LD
 
+// Expanded form, no context: one node object per subject.
 function toJsonLd(triples: Triple[]): string {
   const nodes = new Map<string, Record<string, unknown>>();
   for (const [s, p, o] of triples) {
-    if (s.kind === "triple" || o.kind === "triple") continue;
     let node = nodes.get(s.value);
     if (!node) nodes.set(s.value, (node = { "@id": s.value }));
     // rdf:type with a resource object goes to @type, everything else under the predicate IRI.
@@ -302,6 +293,19 @@ function csvValue(term: Term | undefined): string {
 
 function csvField(text: string): string {
   return /[",\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
+}
+
+// Escapes a string for a double-quoted N-Triples literal.
+function escapeLiteral(text: string): string {
+  // oxlint-disable-next-line no-control-regex
+  return text.replace(/["\\\u0000-\u001f\u007f]/g, (c) => {
+    if (c === '"') return '\\"';
+    if (c === "\\") return "\\\\";
+    if (c === "\n") return "\\n";
+    if (c === "\r") return "\\r";
+    if (c === "\t") return "\\t";
+    return `\\u${c.charCodeAt(0).toString(16).padStart(4, "0").toUpperCase()}`;
+  });
 }
 
 // TSV: terms in N-Triples syntax, with tabs and line breaks escaped in literals.

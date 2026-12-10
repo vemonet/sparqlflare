@@ -220,7 +220,9 @@ curl "https://my-graph.example.workers.dev/search?q=vehicle+with+a+motor&limit=5
 3. Entities of the namespace are indexed in an Orama full-text index, with their name and the values of the
    predicates of `search.predicates`. With `search.semantic`, each entity is also embedded with Workers AI, and the
    vectors are written to a binary file, 1 byte per dimension.
-4. The graph is serialized to Turtle, RDF/XML, JSON-LD and N-Triples, each file gzipped.
+4. The graph is serialized to Turtle and N-Triples with [N3.js](https://github.com/rdfjs/N3.js), and to RDF/XML and
+   JSON-LD, each file gzipped. The Worker writes the description of an entity and the answer of a `CONSTRUCT` query
+   the same way.
 5. A `cloudflare.config.ts` is generated for the [Cloudflare CLI](https://developers.cloudflare.com/cf/) (`cf`),
    which `sparqlflare dev` and `sparqlflare deploy` run in `.sparqlflare/`. `cf` hands the bundling and the local server to
    Wrangler, which stays a dependency. All files above become
