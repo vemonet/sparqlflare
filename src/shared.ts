@@ -17,6 +17,8 @@ export interface EntitySummary {
   kind: EntityKind;
   label: string;
   description?: string;
+  /** IRIs of the rdfs:subClassOf parents of a class, or rdfs:subPropertyOf parents of a property, for the trees of the home page. */
+  parents?: string[];
 }
 
 /**

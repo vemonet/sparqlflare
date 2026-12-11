@@ -148,6 +148,9 @@ suite("readGraph", () => {
     // The home page list and the counts, without the indexed text
     expect(ontology.home).toHaveLength(20);
     expect(ontology.home[0]).not.toHaveProperty("text");
+    // Classes carry their named superclasses, for the tree of the home page
+    expect(ontology.home.find((entity) => entity.iri === `${NS}Bicycle`)?.parents).toEqual([`${NS}Vehicle`]);
+    expect(ontology.home.find((entity) => entity.iri === `${NS}Vehicle`)).not.toHaveProperty("parents");
     expect(ontology.site.entityCounts).toMatchObject({ Class: 10, ObjectProperty: 4, Individual: 3 });
   });
 });

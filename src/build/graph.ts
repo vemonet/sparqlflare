@@ -175,13 +175,30 @@ export function readGraph(config: ResolvedConfig): GraphData {
       ? [preferredPrefix, vann("preferredNamespaceUri") ?? config.namespace]
       : undefined;
 
+  // Named parents of a class (rdfs:subClassOf) or of a property
+  // (rdfs:subPropertyOf), for the trees of the home page.
+  const parentsOf = (iri: string, kind: EntityKind): string[] => {
+    const predicate = kind === "Class" ? "subClassOf" : kind.endsWith("Property") ? "subPropertyOf" : undefined;
+    if (!predicate) return [];
+    return [
+      ...new Set(
+        store
+          .match(oxigraph.namedNode(iri), oxigraph.namedNode(`${RDFS}${predicate}`), null, null)
+          .filter((quad) => quad.object.termType === "NamedNode" && quad.object.value !== iri)
+          .map((quad) => quad.object.value),
+      ),
+    ];
+  };
+
   // The home page lists the first entities of each kind, by label (docs
   // are sorted): the others are found with the search.
   const entityCounts: Partial<Record<EntityKind, number>> = {};
   const home: EntitySummary[] = [];
   for (const { iri, kind, label, description } of docs) {
     entityCounts[kind] = (entityCounts[kind] ?? 0) + 1;
-    if (entityCounts[kind] <= HOME_ENTITIES_PER_KIND) home.push({ iri, kind, label, ...(description && { description }) });
+    if (entityCounts[kind] > HOME_ENTITIES_PER_KIND) continue;
+    const parents = parentsOf(iri, kind);
+    home.push({ iri, kind, label, ...(description && { description }), ...(parents.length > 0 && { parents }) });
   }
 
   const site: SiteData = {

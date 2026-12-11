@@ -70,7 +70,9 @@ function makeEntities(): EntitySummary[] {
   return ALL.flatMap((t) => {
     const kind = kinds[t[2].value];
     if (!t[1].value.endsWith("#type") || !kind || !t[0].value.startsWith(NS)) return [];
-    return [{ iri: t[0].value, kind, label: labels[t[0].value] ?? t[0].value }];
+    // Named parents, as the build reads them
+    const parents = ALL.filter((p) => p[0].value === t[0].value && /#sub(Class|Property)Of$/.test(p[1].value) && p[2].kind === "iri").map((p) => p[2].value);
+    return [{ iri: t[0].value, kind, label: labels[t[0].value] ?? t[0].value, ...(parents.length > 0 && { parents }) }];
   });
 }
 
@@ -151,11 +153,11 @@ describe("html pages", () => {
 
   it("home page groups terms by kind with anchors", () => {
     const html = home(ctx());
-    expect(html).toContain('<h2 id="classes">Classes</h2>');
-    expect(html).toContain('<h2 id="object-properties">Object properties</h2>');
-    expect(html).toContain('<h2 id="individuals">Individuals</h2>');
+    expect(html).toContain('<details class="group" id="classes" open><summary><h2>Classes</h2>');
+    expect(html).toContain('<details class="group" id="object-properties" open><summary><h2>Object properties</h2>');
+    expect(html).toContain('<details class="group" id="individuals" open><summary><h2>Individuals</h2>');
     expect(html).not.toContain('id="datatypes"');
-    expect(html).toContain('<li id="Bicycle"><a class="name" href="/entity/Bicycle">Bicycle</a>');
+    expect(html).toContain('<li id="Steel"><a class="name" href="/entity/Steel">Steel</a>');
     expect(html).toContain("1.0.0");
     // Counts come from the site data, the list only holds the first entities
     const site = makeSite();
@@ -163,6 +165,30 @@ describe("html pages", () => {
     const capped = home(ctx({}, site));
     expect(capped).toContain('<a href="#classes">Classes</a> <span class="muted">(1200)</span>');
     expect(capped).toMatch(/Showing \d+ of 1200\. Use the search/);
+  });
+
+  it("home page nests the classes and the properties under their parents", () => {
+    const html = home(ctx());
+    // A class with subclasses folds, with its subclasses nested under it
+    expect(html).toMatch(/<li id="Bicycle"><details open><summary><a class="name" href="\/entity\/Bicycle">Bicycle<\/a>.*<\/summary><ul>\n<li id="[^"]+"><a class="name"/);
+    // Under several parents: listed under each, with one anchor. Cycles and
+    // parents that are not listed do not hide a class.
+    const cls = (name: string, ...parents: string[]): EntitySummary => ({ iri: `${NS}${name}`, kind: "Class", label: name, parents: parents.map((p) => `${NS}${p}`) });
+    const tree = home(ctx(), [cls("A"), cls("B"), cls("C", "A", "B"), cls("D", "Unlisted"), cls("X", "Y"), cls("Y", "X")]);
+    expect(tree.match(/href="\/entity\/C"/g)).toHaveLength(2);
+    expect(tree.match(/<li id="C">/g)).toHaveLength(1);
+    expect(tree).toContain('<li id="D"><a class="name"');
+    expect(tree).toContain('<li id="X"><details open>');
+    expect(tree.match(/href="\/entity\/Y"/g)).toHaveLength(1);
+    // Properties nest within their kind; a group without hierarchy stays a flat list
+    const prop = (name: string, kind: EntitySummary["kind"], ...parents: string[]): EntitySummary => ({ iri: `${NS}${name}`, kind, label: name, parents: parents.map((p) => `${NS}${p}`) });
+    const props = home(ctx(), [prop("p", "ObjectProperty"), prop("q", "ObjectProperty", "p"), prop("d", "DatatypeProperty", "p"), cls("A")]);
+    expect(props).toMatch(/<li id="p"><details open><summary>.*<\/summary><ul>\n<li id="q">/);
+    expect(props).toMatch(/id="datatype-properties" open><summary><h2>Datatype properties<\/h2> <span class="muted">\(\d+\)<\/span><\/summary>\n<ul class="entities">\n<li id="d">/);
+    expect(props).toMatch(/id="classes" open><summary><h2>Classes<\/h2>.*<\/summary>\n<ul class="entities">/);
+    // Only a tree gets the button that folds its branches
+    expect(props.match(/<button type="button" class="fold">/g)).toHaveLength(1);
+    expect(home(ctx(), [cls("A")])).not.toContain("button.fold");
   });
 
   it("renders OWL restrictions in Manchester syntax on the term page", () => {
@@ -303,7 +329,7 @@ describe("html pages", () => {
       ctx({ search: { enabled: false, limit: 10 }, sparql: { enabled: false, editor: true } }),
     );
     expect(off).not.toContain('id="search"');
-    expect(off).not.toContain("<script");
+    expect(off).not.toContain("sparqlflare-data");
     expect(off).not.toContain('href="/sparql"');
     const noEditor = home(ctx({ sparql: { enabled: true, editor: false } }));
     expect(noEditor).not.toContain('href="/sparql"');

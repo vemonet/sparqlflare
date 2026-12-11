@@ -46,6 +46,17 @@ ul.entities .iri, .iri-line .iri { color: #767676; font-size: 0.85em; }
 ul.entities p { flex-basis: 100%; margin: 6px 0 2px; padding-top: 6px; border-top: 1px solid navy; color: #000000;
   font-size: 100%; }
 
+/* Home page: the heading of each group of entities, a navy band. */
+details.group > summary { background: #f4ffff; border: 1px solid navy; border-radius: 0; }
+details.group > summary h2 { font-size: 140%; }
+
+/* Home page: the trees of classes and properties, in the same colors. */
+ul.tree .name { margin-right: 0.75em; color: #005a9c; font-size: 120%; font-weight: normal; text-decoration: none; }
+ul.tree .iri { color: #767676; font-size: 0.85em; }
+ul.tree p { color: #000000; font-size: 100%; }
+ul.tree ul { border-left: 1px dotted navy; }
+ul.tree li:target > .name, ul.tree li:target > details > summary > .name { background: #f4ffff; }
+
 /* Home page: the WebVOWL view of the ontology (layout.html), in a navy box
    that can be folded away. */
 details.webvowl { margin: 1em 0; }

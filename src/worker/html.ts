@@ -316,9 +316,26 @@ ul.bnode { margin: 0.25rem 0 0; padding-left: 1rem; border-left: 2px solid var(-
 ul.entities { margin: 0; padding: 0; list-style: none; }
 ul.entities li { padding: 0.5rem 0; border-bottom: 1px solid var(--border); }
 ul.entities li:target { background: var(--code-bg); }
-ul.entities .name { font-weight: 500; margin-right: 0.5rem; }
-ul.entities .iri { color: var(--muted); }
-ul.entities p { margin: 0.125rem 0 0; color: var(--muted); font-size: 0.9375rem; }
+ul.entities .name, ul.tree .name { font-weight: 500; margin-right: 0.5rem; }
+ul.entities .iri, ul.tree .iri { color: var(--muted); }
+ul.entities p, ul.tree p { margin: 0.125rem 0 0; color: var(--muted); font-size: 0.9375rem; }
+ul.tree, ul.tree ul { margin: 0; padding: 0; list-style: none; }
+ul.tree li { padding: 0.25rem 0 0.25rem 1.1rem; }
+ul.tree ul { margin: 0.25rem 0 0 -0.8rem; padding-left: 0.6rem; border-left: 1px solid var(--border); }
+ul.tree summary, details.group > summary { cursor: pointer; list-style: none; }
+ul.tree summary { margin-left: -1.1rem; }
+ul.tree summary::-webkit-details-marker, details.group > summary::-webkit-details-marker { display: none; }
+ul.tree summary::before, details.group > summary::before { content: ""; display: inline-block; flex: none; width: 0; height: 0;
+  margin: 0 0.5rem 0.05rem 0.2rem; border: solid transparent; border-width: 0.3rem 0 0.3rem 0.4rem;
+  border-left-color: var(--muted); transition: transform 0.1s; }
+ul.tree details[open] > summary::before, details.group[open] > summary::before { transform: rotate(90deg); }
+details.group { margin-top: 2.5rem; }
+details.group > summary { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 0.5rem;
+  margin-bottom: 0.75rem; padding: 0.5rem 0.75rem; background: var(--code-bg); border: 1px solid var(--border); border-radius: 6px; }
+details.group > summary h2 { margin: 0; padding: 0; border: 0; }
+details.group > summary button { margin-left: auto; background: var(--bg); }
+details.group li { scroll-margin-top: 3.5rem; }
+ul.tree li:target > .name, ul.tree li:target > details > summary > .name { background: var(--badge-bg); }
 input[type="search"] { width: 100%; padding: 0.5rem 0.75rem; font: inherit; color: var(--fg); background: var(--bg);
   border: 1px solid var(--border); border-radius: 6px; }
 #search-results:empty { display: none; }
@@ -433,6 +450,66 @@ const SEARCH_SCRIPT = `
 })();
 `;
 
+// An entity in a list of the home page: its anchor (the local name, for
+// hash namespaces), its name linked to its page with its IRI, its description.
+function entityAnchor(ctx: PageContext, term: EntitySummary): string {
+  const ns = ctx.config.namespace;
+  return term.iri.startsWith(ns) && term.iri.length > ns.length ? ` id="${escapeHtml(term.iri.slice(ns.length))}"` : "";
+}
+function entityHead(ctx: PageContext, term: EntitySummary): string {
+  const target = hrefOf(ctx, term.iri);
+  const label = escapeHtml(term.label || localName(ctx, term.iri));
+  const rel = target?.external ? ' rel="noopener"' : "";
+  const name = target ? `<a class="name" href="${escapeHtml(target.href)}"${rel}>${label}</a>` : `<span class="name">${label}</span>`;
+  const iriText = escapeHtml(compactIri(ctx, term.iri) ?? term.iri);
+  return `${name}<span class="iri" title="${escapeHtml(term.iri)}">${iriText}</span>`;
+}
+const entityDescription = (term: EntitySummary) => (term.description ? `<p>${escapeHtml(term.description)}</p>` : "");
+
+// The entities of a kind as a tree, following rdfs:subClassOf or
+// rdfs:subPropertyOf: each one under each of its parents listed in the same
+// group, the others at the root. Undefined when none has a listed parent.
+// `terms` are sorted by label.
+function entityTree(ctx: PageContext, terms: EntitySummary[]): string | undefined {
+  const listed = new Set(terms.map((term) => term.iri));
+  const children = new Map<string, EntitySummary[]>();
+  const roots: EntitySummary[] = [];
+  for (const term of terms) {
+    const parents = (term.parents ?? []).filter((parent) => parent !== term.iri && listed.has(parent));
+    if (parents.length === 0) roots.push(term);
+    for (const parent of parents) children.set(parent, [...(children.get(parent) ?? []), term]);
+  }
+  if (children.size === 0) return undefined;
+  // An entity with several parents is shown under each: only its first
+  // occurrence gets the anchor. `path` stops cycles.
+  const shown = new Set<string>();
+  const node = (term: EntitySummary, path: string[]): string => {
+    const anchor = shown.has(term.iri) ? "" : entityAnchor(ctx, term);
+    shown.add(term.iri);
+    const subs = (children.get(term.iri) ?? []).filter((child) => !path.includes(child.iri));
+    if (subs.length === 0) return `<li${anchor}>${entityHead(ctx, term)}${entityDescription(term)}</li>`;
+    const nested = subs.map((child) => node(child, [...path, term.iri])).join("\n");
+    return `<li${anchor}><details open><summary>${entityHead(ctx, term)}</summary>${entityDescription(term)}<ul>\n${nested}\n</ul></details></li>`;
+  };
+  const items = roots.map((root) => node(root, []));
+  // Entities only reachable through a cycle have no root: list them too
+  for (const term of terms) if (!shown.has(term.iri)) items.push(node(term, []));
+  return `<ul class="tree">\n${items.join("\n")}\n</ul>`;
+}
+
+// Button of a group heading: folds or unfolds every branch of its tree,
+// without folding the group itself.
+const FOLD_SCRIPT = `
+document.addEventListener("click", (event) => {
+  const button = event.target.closest("button.fold");
+  if (!button) return;
+  event.preventDefault();
+  const open = button.textContent !== "Collapse all";
+  for (const node of button.closest("details").querySelectorAll("ul.tree details")) node.open = open;
+  button.textContent = open ? "Collapse all" : "Expand all";
+});
+`;
+
 // The home page, with `entities`: the first entities of each kind, by label.
 export function homePage(ctx: PageContext, entities: EntitySummary[]): string {
   const { site, config } = ctx;
@@ -470,24 +547,29 @@ export function homePage(ctx: PageContext, entities: EntitySummary[]): string {
     const toc = groups.map((g) => `<li><a href="#${g.id}">${g.heading}</a> <span class="muted">(${g.count})</span></li>`);
     parts.push(`<ul class="toc">${toc.join("")}</ul>`);
   }
+  // Each group folds from its heading, which stays at the top of the
+  // window while its entities scroll.
+  let hasTree = false;
   for (const g of groups) {
-    parts.push(`<h2 id="${g.id}">${g.heading}</h2>`, `<ul class="entities">`);
-    for (const term of g.terms) {
-      const inNs = term.iri.startsWith(config.namespace) && term.iri.length > config.namespace.length;
-      const id = inNs ? ` id="${escapeHtml(term.iri.slice(config.namespace.length))}"` : "";
-      const target = hrefOf(ctx, term.iri);
-      const label = escapeHtml(term.label || localName(ctx, term.iri));
-      const rel = target?.external ? ' rel="noopener"' : "";
-      const name = target ? `<a class="name" href="${escapeHtml(target.href)}"${rel}>${label}</a>` : `<span class="name">${label}</span>`;
-      const iriText = escapeHtml(compactIri(ctx, term.iri) ?? term.iri);
-      const desc = term.description ? `<p>${escapeHtml(term.description)}</p>` : "";
-      parts.push(`<li${id}>${name}<span class="iri" title="${escapeHtml(term.iri)}">${iriText}</span>${desc}</li>`);
+    // A tree when the group has a hierarchy, a flat list otherwise
+    const tree = entityTree(ctx, g.terms);
+    const fold = tree ? `<button type="button" class="fold">Collapse all</button>` : "";
+    parts.push(
+      `<details class="group" id="${g.id}" open><summary><h2>${g.heading}</h2> <span class="muted">(${g.count})</span>${fold}</summary>`,
+    );
+    if (tree) {
+      hasTree = true;
+      parts.push(tree);
+    } else {
+      const items = g.terms.map((term) => `<li${entityAnchor(ctx, term)}>${entityHead(ctx, term)}${entityDescription(term)}</li>`);
+      parts.push(`<ul class="entities">`, ...items, `</ul>`);
     }
-    parts.push(`</ul>`);
     if (g.count > g.terms.length) {
       parts.push(`<p class="muted">Showing ${g.terms.length} of ${g.count}. Use the search to find the others.</p>`);
     }
+    parts.push(`</details>`);
   }
+  if (hasTree) parts.push(`<script>${FOLD_SCRIPT}</script>`);
   return layout(ctx, { title: site.title, body: parts.join("\n") });
 }
 
