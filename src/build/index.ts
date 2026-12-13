@@ -3,6 +3,7 @@
 //   .sparqlflare/
 //     cloudflare.config.ts              generated Worker config, for the cf CLI
 //     wrangler.config.ts, package.json  what cf needs to bundle the Worker
+//     workerd/                          the Worker and its config, for a self-hosted workerd
 //     .htaccess                         redirect from the namespace, if needed
 //     assets/<base path>/_sparqlflare/
 //       graph.rete                      the triples, for the SPARQL engine

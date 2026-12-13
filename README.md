@@ -8,7 +8,9 @@ Given an RDF file, `sparqlflare` deploys a Cloudflare Worker that serves:
 - **A SPARQL endpoint** · answered in the Worker by the [rete](https://github.com/caviri/rete) engine, with the [SIB SPARQL editor](https://github.com/sib-swiss/sparql-editor) for browsers.
 - **A search endpoint** · full-text search over the entities with [Orama](https://github.com/oramasearch/orama), on the predicates you choose, and optionally hybrid search (full-text + semantic) with Workers AI embeddings.
 
-It suits graphs up to 450,000 to 1,000,000 triples (see [the limits](#free-plan-limits)): a dataset, a thesaurus, a catalogue. Ontologies
+It suits graphs up to 450,000 to 1,000,000 triples (see [the limits](#free-plan-limits)): a dataset, a thesaurus, a catalogue.
+The same build also runs on your own server with [workerd](#self-hosting-with-workerd), the open source Workers
+runtime, where graphs of 2,000,000 triples work. Ontologies
 are a very good use: classes and properties get resolvable IRIs, pages with their restrictions in Manchester syntax,
 and a place to query them. The [example](example) publishes the UniProt core ontology.
 
@@ -175,6 +177,31 @@ export default defineConfig({
 });
 ```
 
+### Self-hosting with workerd
+
+The site also runs without Cloudflare, on [workerd](https://github.com/cloudflare/workerd), the open source runtime
+of Cloudflare Workers. The build writes `.sparqlflare/workerd/`: the Worker and a `wrangler.json` that workerd reads
+as it is.
+
+```bash
+npx sparqlflare build
+```
+
+```bash
+npx workerd serve --experimental .sparqlflare/workerd -s http=*:8080
+```
+
+`--experimental` is what lets workerd serve static assets. Tested with workerd 1.20261203.1, the version installed
+with this package as a dependency of Wrangler.
+
+- On a server, copy `.sparqlflare/workerd/` and `.sparqlflare/assets/`, side by side: they are all workerd needs,
+  with its [binary](https://github.com/cloudflare/workerd/releases). Node is only needed for the build.
+- Set `baseUrl` to the public URL of the server. workerd serves plain HTTP: put a reverse proxy in front for TLS.
+- Search is full-text only: Workers AI has no self-hosted equivalent, so leave `search.semantic` off.
+- The `worker` field of the config is for Cloudflare and is not used.
+
+See [the limits when self-hosting](#self-hosted-limits).
+
 ## What the site serves
 
 | Path | Answer |
@@ -227,6 +254,8 @@ curl "https://my-graph.example.workers.dev/search?q=vehicle+with+a+motor&limit=5
    which `sparqlflare dev` and `sparqlflare deploy` run in `.sparqlflare/`. `cf` hands the bundling and the local server to
    Wrangler, which stays a dependency. All files above become
    [static assets](https://developers.cloudflare.com/workers/static-assets/) of the Worker, the storage closest to it.
+6. The Worker and a `wrangler.json` are written to `.sparqlflare/workerd/`, for a
+   [self-hosted workerd](#self-hosting-with-workerd).
 
 The Worker is prebuilt in this package (`dist/worker.js` + the rete engine in WebAssembly). On the first request an
 isolate fetches the `.rete` file from its static assets and keeps it open in memory. SPARQL queries and IRI
@@ -274,6 +303,32 @@ Compared with loading the RDF into [Oxigraph](https://github.com/oxigraph/oxigra
 same graphs: Oxigraph parses the whole file on each cold start, about 1.5 s of CPU at 250k to 300k triples, and
 fails above about 350k triples, when that parsing passes the 2 s CPU cut. Once loaded it answers the complex query
 faster (about 25 ms of CPU). rete supports 3 times more triples, with a cold start that does not grow with the graph.
+
+### Self-hosted limits
+
+workerd sets none of the limits above: no maximum size for a static asset or the Worker, no memory or CPU cap per
+request. What remains is the memory of the machines, the one that builds and the one that serves.
+
+| Limit | What it caps | Max |
+| --- | --- | --- |
+| Memory of the build | The build holds the whole graph in Node: 2M triples build in 77 s, 3M run out of the default 4 GB heap | 2M triples tested |
+| 512 MB per string in Node | The RDF file is read as one string, and so is its N-Triples form | a 512 MB file |
+| Memory of the server · graph | The engine copies `graph.rete` and a scan uses about as much again: about 170 MB per 1M triples | RAM |
+| Memory of the server · search | The search index, loaded whole: about 4.5 kB per entity | RAM |
+| No Workers AI | Semantic search | full-text only |
+
+Measured with workerd on a laptop, on the same synthetic graphs as above:
+
+| Triples | Entities with search | `.rete` file | Cold start | Complex query, warm | Lookup | First search | Memory of workerd |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 500k | 50k (43 MB index) | 13.9 MB | 0.1 s | 0.05 s | 2 ms | 0.6 s | 420 MB |
+| 2M | none | 49.0 MB | 0.4 s | 0.2 s | 2 ms | | 420 MB |
+
+- The cold start is the first request after workerd starts: the assets are on the local disk, so fetching
+  `graph.rete` costs milliseconds instead of 1 s per 10 MB.
+- workerd alone, before the first request, takes about 85 MB.
+- A query is never cut: one that scans a large graph holds a core until it ends, and the SPARQL endpoint is open to
+  anyone. Limit request time and rate in the reverse proxy.
 
 ### Semantic search credentials
 

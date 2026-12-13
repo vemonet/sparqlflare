@@ -7,7 +7,7 @@ import { build as buildRete, open, type Graph } from "rete-graph";
 import { beforeAll, describe as suite, expect, it } from "vitest";
 import { readGraph, type GraphData } from "../src/build/graph";
 import { buildSearchIndex, quantize } from "../src/build/search";
-import { cloudflareConfig, htaccess } from "../src/build/cloudflare";
+import { cloudflareConfig, htaccess, workerdConfig } from "../src/build/cloudflare";
 import { resolveConfig } from "../src/config";
 import { searchOptions } from "../src/shared";
 import { describe } from "../src/worker/describe";
@@ -91,6 +91,17 @@ suite("config", () => {
     expect(file).not.toContain("bindings.ai");
     runtime.search.embeddingModel = "@cf/baai/bge-small-en-v1.5";
     expect(cloudflareConfig(config, runtime, "../worker.js")).toContain("AI: bindings.ai(");
+  });
+
+  it("writes the Worker config for a self-hosted workerd", () => {
+    const runtime = { search: { enabled: true, limit: 10, embeddingModel: "@cf/baai/bge-small-en-v1.5" } };
+    const project = JSON.parse(
+      workerdConfig({ ...config, worker: { domains: ["onto.example.org"] } }, runtime as Parameters<typeof workerdConfig>[1]),
+    );
+    expect(project.vars.SPARQLFLARE).toEqual(runtime);
+    expect(project.assets).toEqual({ directory: "../assets", binding: "ASSETS" });
+    // workerd refuses the fields it does not know: no AI binding, no Cloudflare routing.
+    expect(Object.keys(project)).toEqual(["name", "main", "compatibility_date", "no_bundle", "assets", "vars"]);
   });
 
   it("reads the page layout and styles the config points to", () => {
